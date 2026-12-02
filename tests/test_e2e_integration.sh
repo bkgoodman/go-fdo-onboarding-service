@@ -58,9 +58,9 @@ MAGENTA='\033[0;35m'
 NC='\033[0m' # No Color
 
 # Project paths
-ONBOARDING_DIR="/var/bkgdata/go-fdo-onboarding-service"
-MANUFACTURING_DIR="/home/windsurf/go-fdo-di"
-ENDPOINT_DIR="/var/bkgdata/go-fdo-endpoint"
+ONBOARDING_DIR="${ONBOARDING_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+MANUFACTURING_DIR="${MANUFACTURING_DIR:-${ONBOARDING_DIR}/../go-fdo-manufacturing-station}"
+ENDPOINT_DIR="${ENDPOINT_DIR:-${ONBOARDING_DIR}/../go-fdo-endpoint}"
 
 # Test artifact directory
 TEST_DIR="/tmp/fdo_e2e_test"

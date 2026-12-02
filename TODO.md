@@ -170,3 +170,16 @@
 - External handlers can be tested with mock scripts
 - Configuration system is ready for production use
 - Privacy design (serial numbers not in vouchers) is implemented correctly
+
+## go-fdo update (branch go-fdo-update, 2026-12-03)
+
+- [x] go-fdo submodule moved from fb490d6 to fdo20-merge3 (de37ca0); submodule URL now https://github.com/bkgoodman/go-fdo.git (was a local path)
+- [x] `RegisterBlob` → `RegisterBlobWithDelegate` (library API change)
+- [x] `TestCoseSign1Verification_AppLevel`: sign via `fsim.SignMetaPayload` (library now requires the meta-payload COSE domain AAD)
+- [x] Verified: quick-di (FDO 2.0, ec384) → voucher → this service → go-fdo-endpoint TO2 2.0: sysconfig, password credential, `pubkey_requests` (`device_info`) all OK; negative: unknown GUID refused
+- [ ] Password credential (`password:admin:...`) arrives on the device with an empty `credential_id`
+- [ ] Server log for a registered public key shows `credential_id=5 credential_type=0` (fields swapped)
+- [ ] go-fdo-quick-di writes PEM label `FDO OWNERSHIP VOUCHER`; go-fdo's parser only accepts `OWNERSHIP VOUCHER` (fix one side)
+- [ ] tests/run_all_tests.sh and tests/test_*.sh hard-code `/home/windsurf/...`; test_e2e_integration.sh paths are now overridable (defaults: sibling repos) but go-fdo-manufacturing-station's go-fdo is too old for current clients (DI DeviceMfgInfo field count)
+- [ ] Repo tracks built binaries and DBs (fdo-onboarding-service, fdo-manufacturing-station*, fdo.db, manufacturing.db); untrack
+- [ ] shellcheck not installed on devvm

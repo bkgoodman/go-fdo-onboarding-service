@@ -344,7 +344,7 @@ func (d *TO0Dispatcher) attemptRegistration(ctx context.Context, entry *to0Regis
 		DelegateKeys: d.db,
 	}
 
-	refresh, err := client.RegisterBlob(ctx, rvTransport, entry.GUID, to2Addrs, d.config.TO0.Delegate)
+	refresh, err := client.RegisterBlobWithDelegate(ctx, rvTransport, entry.GUID, to2Addrs, d.config.TO0.Delegate)
 	if err != nil {
 		d.mu.Lock()
 		entry.LastError = err

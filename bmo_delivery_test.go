@@ -279,14 +279,8 @@ func TestCoseSign1Verification_AppLevel(t *testing.T) {
 
 		// Sign a payload (simulating what the meta-URL server would host)
 		payload := []byte("test meta-payload CBOR content")
-		s1 := cose.Sign1[[]byte, []byte]{
-			Payload: cbor.NewByteWrap(payload),
-		}
-		if err := s1.Sign(privKey, nil, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		tagged := s1.Tag()
-		signedData, err := cbor.Marshal(tagged)
+		// Sign through the library helper so the meta-payload domain AAD is applied.
+		signedData, err := fsim.SignMetaPayload(payload, privKey)
 		if err != nil {
 			t.Fatal(err)
 		}
