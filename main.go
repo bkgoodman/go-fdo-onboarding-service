@@ -149,6 +149,7 @@ func main() {
 
 	// Register event handler for DI and TO2 events
 	fdo.RegisterEventHandler(fdo.EventHandlerFunc(func(ctx context.Context, event fdo.Event) {
+		eventWebhook.HandleEvent(ctx, event)
 		switch event.Type {
 		case fdo.EventTypeDIStarted:
 			fmt.Printf("🚀 DI Started: Device beginning initialization\n")
@@ -331,6 +332,12 @@ func runServer(ctx context.Context) error {
 			slog.Error("Error closing database", "error", err)
 		}
 	}()
+
+	eventWebhook = NewEventWebhook(config.EventWebhook, state.DB())
+	if eventWebhook != nil {
+		slog.Info("Event webhook enabled", "url", config.EventWebhook.URL)
+		defer eventWebhook.Wait()
+	}
 
 	// Initialize device metadata table
 	if err := InitDeviceMetadataTable(state.DB()); err != nil {
@@ -1501,6 +1508,8 @@ type moduleStateMachineState struct {
 	Impl serviceinfo.OwnerModule
 	Next func() (string, serviceinfo.OwnerModule, bool)
 	Stop func()
+	GUID protocol.GUID
+	Done bool
 }
 
 func (s moduleStateMachines) Module(ctx context.Context) (string, serviceinfo.OwnerModule, error) {
@@ -1537,12 +1546,20 @@ func (s moduleStateMachines) NextModule(ctx context.Context) (bool, error) {
 		module = &moduleStateMachineState{
 			Next: next,
 			Stop: stop,
+			GUID: guid,
 		}
 		s.states[token] = module
 	}
 
 	var valid bool
 	module.Name, module.Impl, valid = module.Next()
+	if !valid && !module.Done {
+		// All owner service info modules finished. go-fdo emits TO2 events only on
+		// the client side, so the server signals TO2 completion to the event sink here.
+		module.Done = true
+		guid := module.GUID
+		eventWebhook.HandleEvent(ctx, fdo.Event{Type: fdo.EventTypeTO2Completed, Timestamp: time.Now(), GUID: &guid, ProtocolVersion: protocol.Version(config.FDOVersion)})
+	}
 	return valid, nil
 }
 
@@ -1811,6 +1828,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 					fmt.Printf("  Metadata: %v\n", metadata)
 				}
 				fmt.Printf("  Key:  %s (length: %d bytes)\n", string(publicKey), len(publicKey))
+				eventWebhook.RecordCredential(guid, credentialID, credentialType, publicKey)
 				return nil
 			}
 

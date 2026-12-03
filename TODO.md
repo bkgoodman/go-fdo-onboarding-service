@@ -183,3 +183,6 @@
 - [ ] tests/run_all_tests.sh and tests/test_*.sh hard-code `/home/windsurf/...`; test_e2e_integration.sh paths are now overridable (defaults: sibling repos) but go-fdo-manufacturing-station's go-fdo is too old for current clients (DI DeviceMfgInfo field count)
 - [ ] Repo tracks built binaries and DBs (fdo-onboarding-service, fdo-manufacturing-station*, fdo.db, manufacturing.db); untrack
 - [ ] shellcheck not installed on devvm
+- [x] Event webhook (`event_webhook`, event_webhook.go): TO2 Completed/Failed with GUID, serial, registered credentials; unit tests + local integration (hook receiver got the TO2 Completed body with device_info)
+- [ ] go-fdo emits TO2 events client-side only; server-side TO2Completed comes from the app (NextModule end). Consider emitting server-side events in the library
+- [ ] Webhook delivery: no retry/queue

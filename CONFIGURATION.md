@@ -14,6 +14,7 @@ Device onboarding settings use a three-level hierarchy: **Global defaults** → 
 - [Server Configuration](#server-configuration)
 - [Device Onboarding Settings](#device-onboarding-settings)
 - [Device Storage & Templates](#device-storage--templates)
+- [Event Webhook](#event-webhook)
 - [Voucher Receiver (Push)](#voucher-receiver-push)
 - [Pull Service](#pull-service)
 - [DID Configuration](#did-configuration)
@@ -469,6 +470,32 @@ fsim:
 3. Add or override any `fsim:` settings for this specific device
 
 ---
+
+## Event Webhook
+
+Optional. POSTs selected FDO events as JSON to an external management service
+(inventory, RP, monitoring), so it can track devices without reading logs.
+
+```yaml
+event_webhook:
+  url: "http://inventory.example/fdo-events"   # empty/absent = disabled
+  token: "shared-secret"                         # sent as Authorization: Bearer <token>
+  timeout: 10s                                   # per request (default 10s)
+  events: ["TO2 Completed", "TO2 Failed"]        # event names (default shown)
+```
+
+Body:
+
+```json
+{"event":"TO2 Completed","timestamp":"...","guid":"40cb7d72...","protocol_version":200,
+ "serial":"SVCTAG-1","model":"",
+ "credentials":[{"id":"device_info","type":5,"data":"<base64>"}]}
+```
+
+- `serial` / `model` come from the voucher upload (`voucher_receiver`, form fields `serial`, `model`), if known.
+- `credentials` lists what the device registered through `fdo.credentials` (public keys, `device_info`) during that TO2.
+- "TO2 Completed" is sent by the server when the last owner ServiceInfo module finishes (go-fdo itself emits TO2 events only on the client side).
+- Delivery is asynchronous and best-effort (one attempt, errors logged).
 
 ## Voucher Receiver (Push)
 
