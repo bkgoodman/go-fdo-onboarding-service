@@ -1644,8 +1644,14 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 			}
 		}
 
-		if slices.Contains(modules, "fdo.payload") && (fsimConfig.PayloadFile != "" || len(fsimConfig.PayloadFiles) > 0) {
+		if slices.Contains(modules, "fdo.payload") && (fsimConfig.PayloadFile != "" || len(fsimConfig.PayloadFiles) > 0 || len(fsimConfig.InlinePayloads) > 0) {
 			payloadOwner := &fsim.PayloadOwner{}
+
+			// Payloads supplied by the device config provider (e.g. SSH authorized keys)
+			for _, p := range fsimConfig.InlinePayloads {
+				payloadOwner.AddPayloadWithAck(p.MIME, p.Name, p.Data, nil)
+				log.Printf("Payload: Added provider payload with RequireAck: type=%s, name=%s, %d bytes", p.MIME, p.Name, len(p.Data))
+			}
 
 			// Handle multi-file NAK testing mode (with RequireAck)
 			if len(fsimConfig.PayloadFiles) > 0 {
@@ -1662,7 +1668,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 					payloadOwner.AddPayloadWithAck(mimeType, filepath.Base(filePath), data, nil)
 					log.Printf("Payload: Added payload with RequireAck: type=%s, file=%s", mimeType, filePath)
 				}
-			} else {
+			} else if fsimConfig.PayloadFile != "" {
 				// Single file mode (no RequireAck)
 				data, err := os.ReadFile(fsimConfig.PayloadFile)
 				if err != nil {

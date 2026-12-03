@@ -14,6 +14,7 @@ Device onboarding settings use a three-level hierarchy: **Global defaults** → 
 - [Server Configuration](#server-configuration)
 - [Device Onboarding Settings](#device-onboarding-settings)
 - [Device Storage & Templates](#device-storage--templates)
+- [Device Config Provider](#device-config-provider)
 - [Event Webhook](#event-webhook)
 - [Voucher Receiver (Push)](#voucher-receiver-push)
 - [Pull Service](#pull-service)
@@ -470,6 +471,30 @@ fsim:
 3. Add or override any `fsim:` settings for this specific device
 
 ---
+
+## Device Config Provider
+
+Optional. At TO2 the service asks an external management service for per-device
+settings and appends them to the file-based configuration (device → group → global).
+
+```yaml
+device_config_provider:
+  url: "http://inventory.example/fdo-config"   # GET <url>/<guid hex>; empty = disabled
+  token: "shared-secret"                        # Authorization: Bearer <token>
+  timeout: 10s
+```
+
+Response (all fields optional; HTTP 404 = nothing for this device):
+
+```json
+{"sysconfig":["hostname=edge-01"],
+ "credentials":["password:admin:admin:s3cret"],
+ "pubkey_requests":["ssh-ed25519:device_info"],
+ "payloads":[{"mime":"application/vnd.fdo.ssh-authorized-keys","name":"authorized_keys","data":"<base64>"}]}
+```
+
+`payloads` are sent with `fdo.payload` (RequireAck). On provider errors the service logs a
+warning and falls back to the global configuration.
 
 ## Event Webhook
 

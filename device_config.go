@@ -24,6 +24,9 @@ type FSIMConfig struct {
 	PubkeyRequests  []string `yaml:"pubkey_requests"`
 	CommandDate     bool     `yaml:"command_date"`
 	SingleSidedWiFi bool     `yaml:"single_sided_wifi"`
+
+	// InlinePayloads come from the device config provider (not settable in YAML).
+	InlinePayloads []InlinePayload `yaml:"-"`
 }
 
 // DeviceConfig represents a device-specific configuration file

@@ -186,3 +186,6 @@
 - [x] Event webhook (`event_webhook`, event_webhook.go): TO2 Completed/Failed with GUID, serial, registered credentials; unit tests + local integration (hook receiver got the TO2 Completed body with device_info)
 - [ ] go-fdo emits TO2 events client-side only; server-side TO2Completed comes from the app (NextModule end). Consider emitting server-side events in the library
 - [ ] Webhook delivery: no retry/queue
+- [x] Device config provider (`device_config_provider`, device_config_provider.go): per-device sysconfig/credentials/pubkey_requests/inline payloads fetched at TO2; unit tests
+- [ ] go-fdo fsim `ProvisionedCredential` has only an int `CredentialID`; owner sends it as both credential id (-1, should be a string) and type (-2) (credentials_owner.go). Needs a library fix (string ID + Type)
+- [ ] `credentials:` entries of type `ssh-key` are documented but the code `log.Fatalf`s on unknown types (crashes the server during TO2); bad payload/credential specs in ownerModules generally use log.Fatalf

@@ -215,6 +215,23 @@ func (m *DeviceStorageManager) UpdateDeviceMetadata(ctx context.Context, guid pr
 
 // LoadDeviceConfig loads and merges device-specific configuration
 func (m *DeviceStorageManager) LoadDeviceConfig(ctx context.Context, guid protocol.GUID) (*FSIMConfig, error) {
+	cfg, err := m.loadLocalDeviceConfig(ctx, guid)
+	if err != nil {
+		return nil, err
+	}
+	// Per-device settings from an external management service (device_config_provider), if configured.
+	rc, err := fetchRemoteDeviceConfig(ctx, m.Config.DeviceConfigProvider, guid)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyRemoteDeviceConfig(cfg, rc); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// loadLocalDeviceConfig merges the file-based configuration: device → group → global.
+func (m *DeviceStorageManager) loadLocalDeviceConfig(ctx context.Context, guid protocol.GUID) (*FSIMConfig, error) {
 	// Start with global config
 	globalConfig := m.configToFSIM(&m.Config.FSIM)
 
