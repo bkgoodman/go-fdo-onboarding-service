@@ -1756,7 +1756,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 				if len(parts) < 3 {
 					log.Fatalf("invalid credential specification %q: expected type:id:data[:endpoint_url] format", credSpec)
 				}
-				credType, _, credData := parts[0], parts[1], parts[2]
+				credType, credID, credData := parts[0], parts[1], parts[2]
 				var endpointURL string
 				if len(parts) == 4 {
 					endpointURL = parts[3]
@@ -1790,7 +1790,8 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 				}
 
 				provisionedCreds = append(provisionedCreds, fsim.ProvisionedCredential{
-					CredentialID:   credTypeInt,
+					ID:             credID,
+					Type:           credTypeInt,
 					CredentialData: data,
 					Metadata:       metadata,
 					EndpointURL:    endpointURL,
