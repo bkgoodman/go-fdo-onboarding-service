@@ -517,7 +517,10 @@ Response (all fields optional; HTTP 404 = nothing for this device):
 `artifacts` are files the service downloads (with the provider token, verified by `sha256`; `cache_key` marks immutable content without a hash), cached in
 `device_config_provider.cache_dir`, default `<database dir>/artifacts`) and delivers inline:
 `{"fsim":"bmo","mime":"application/x-uefi-image","name":"ubuntu.efi","url":"...","sha256":"..."}` or
-`"fsim":"payload"` (e.g. the installer ISO). Device diagnostic logs (`fdo.payload` `*-log`) are POSTed to
+`"fsim":"payload"` (e.g. the installer ISO). Artifacts are never downloaded inside a TO2 request: an artifact that is not cached yet is
+downloaded in the background and the device onboards without the artifacts that time. The
+provider can warm the cache ahead of time with `POST /api/v1/device-config/<guid>/prefetch`
+(same bearer token), which returns `{"pending": [...]}`. Device diagnostic logs (`fdo.payload` `*-log`) are POSTed to
 `<url>/<guid>/log` as JSON (`payload_name`, `source`, `outcome`, `data` base64, ...).
 
 `bmo_*` replace the file-based BMO settings for that device; only URL (`type:url:URL`) and

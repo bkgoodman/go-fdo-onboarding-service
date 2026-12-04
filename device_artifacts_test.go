@@ -9,12 +9,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/fido-device-onboard/go-fdo/fsim"
 	"github.com/fido-device-onboard/go-fdo/protocol"
@@ -37,7 +39,7 @@ func TestArtifacts_DownloadVerifyCacheAndApply(t *testing.T) {
 	dir := t.TempDir()
 	art := RemoteArtifact{FSIM: "bmo", MIME: "application/x-uefi-image", Name: "../../ubuntu.efi", URL: srv.URL + "/a", SHA256: hex.EncodeToString(sum[:])}
 	fc := &FSIMConfig{BMOFile: "old.efi"}
-	if err := applyRemoteArtifacts(context.Background(), cfg, dir, fc, []RemoteArtifact{art}); err != nil {
+	if err := applyWait(t, cfg, dir, fc, []RemoteArtifact{art}); err != nil {
 		t.Fatal(err)
 	}
 	if fc.BMOFile != "" || len(fc.BMOFiles) != 1 || !strings.HasPrefix(fc.BMOFiles[0], "application/x-uefi-image:"+dir) || !strings.HasSuffix(fc.BMOFiles[0], "/ubuntu.efi") {
@@ -48,7 +50,7 @@ func TestArtifacts_DownloadVerifyCacheAndApply(t *testing.T) {
 		t.Fatal("cached content differs")
 	}
 	// second use comes from the cache
-	if err := applyRemoteArtifacts(context.Background(), cfg, dir, &FSIMConfig{}, []RemoteArtifact{art}); err != nil || hits != 1 {
+	if err := applyWait(t, cfg, dir, &FSIMConfig{}, []RemoteArtifact{art}); err != nil || hits != 1 {
 		t.Fatalf("expected cache hit (downloads=%d, err=%v)", hits, err)
 	}
 }
@@ -58,11 +60,11 @@ func TestArtifacts_RejectsBadHashAndFields(t *testing.T) {
 	defer srv.Close()
 	cfg := DeviceConfigProviderConfig{URL: srv.URL}
 	bad := RemoteArtifact{FSIM: "payload", MIME: "application/x-iso9660-image", Name: "x.iso", URL: srv.URL, SHA256: strings.Repeat("00", 32)}
-	if err := applyRemoteArtifacts(context.Background(), cfg, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{bad}); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+	if _, err := fetchArtifact(context.Background(), cfg, t.TempDir(), bad); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
 		t.Fatalf("want sha256 mismatch, got %v", err)
 	}
 	for _, a := range []RemoteArtifact{{FSIM: "bmo", URL: srv.URL}, {FSIM: "other", MIME: "a/b", URL: srv.URL}, {FSIM: "bmo", MIME: "a:b", URL: srv.URL}} {
-		if err := applyRemoteArtifacts(context.Background(), cfg, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{a}); err == nil {
+		if err := applyWait(t, cfg, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{a}); err == nil {
 			t.Errorf("expected rejection: %+v", a)
 		}
 	}
@@ -100,11 +102,40 @@ func TestArtifacts_CacheKeyReuse(t *testing.T) {
 	dir := t.TempDir()
 	a := RemoteArtifact{FSIM: "payload", MIME: "application/x-iso9660-image", Name: "u.iso", URL: srv.URL, CacheKey: "catalog:1234"}
 	for i := 0; i < 2; i++ {
-		if err := applyRemoteArtifacts(context.Background(), DeviceConfigProviderConfig{}, dir, &FSIMConfig{}, []RemoteArtifact{a}); err != nil {
+		if err := applyWait(t, DeviceConfigProviderConfig{}, dir, &FSIMConfig{}, []RemoteArtifact{a}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if hits != 1 {
 		t.Fatalf("cache_key should avoid the second download (downloads=%d)", hits)
+	}
+}
+
+// applyWait calls applyRemoteArtifacts until background downloads have finished.
+func applyWait(t *testing.T, cfg DeviceConfigProviderConfig, dir string, fc *FSIMConfig, arts []RemoteArtifact) error {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		err := applyRemoteArtifacts(cfg, dir, fc, arts)
+		if !errors.Is(err, errArtifactsNotReady) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return errArtifactsNotReady
+}
+
+func TestArtifacts_NotReadyDoesNotBlock(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		_, _ = w.Write([]byte("big-iso"))
+	}))
+	defer srv.Close()
+	defer close(release)
+	a := RemoteArtifact{FSIM: "payload", MIME: "application/x-iso9660-image", Name: "slow.iso", URL: srv.URL, CacheKey: "slow"}
+	start := time.Now()
+	err := applyRemoteArtifacts(DeviceConfigProviderConfig{}, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{a})
+	if !errors.Is(err, errArtifactsNotReady) || time.Since(start) > time.Second {
+		t.Fatalf("expected immediate not-ready, got %v after %v", err, time.Since(start))
 	}
 }

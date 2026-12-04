@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -243,15 +244,31 @@ func (m *DeviceStorageManager) LoadDeviceConfig(ctx context.Context, guid protoc
 		return nil, err
 	}
 	if rc != nil && len(rc.Artifacts) > 0 {
-		cacheDir := m.Config.DeviceConfigProvider.CacheDir
-		if cacheDir == "" {
-			cacheDir = filepath.Join(filepath.Dir(m.Config.Database.Path), "artifacts")
-		}
-		if err := applyRemoteArtifacts(ctx, m.Config.DeviceConfigProvider, cacheDir, cfg, rc.Artifacts); err != nil {
+		err := applyRemoteArtifacts(m.Config.DeviceConfigProvider, m.artifactCacheDir(), cfg, rc.Artifacts)
+		if errors.Is(err, errArtifactsNotReady) {
+			log.Printf("Device %x: %v; onboarding without them this time", guid[:], err)
+		} else if err != nil {
 			return nil, err
 		}
 	}
 	return cfg, nil
+}
+
+func (m *DeviceStorageManager) artifactCacheDir() string {
+	if d := m.Config.DeviceConfigProvider.CacheDir; d != "" {
+		return d
+	}
+	return filepath.Join(filepath.Dir(m.Config.Database.Path), "artifacts")
+}
+
+// PrefetchArtifacts asks the provider for a device's config and starts downloading its
+// artifacts; it returns the artifacts still pending (empty when all are cached).
+func (m *DeviceStorageManager) PrefetchArtifacts(ctx context.Context, guid protocol.GUID) ([]string, error) {
+	rc, err := fetchRemoteDeviceConfig(ctx, m.Config.DeviceConfigProvider, guid)
+	if err != nil || rc == nil {
+		return nil, err
+	}
+	return prefetchArtifacts(m.Config.DeviceConfigProvider, m.artifactCacheDir(), rc.Artifacts)
 }
 
 // loadLocalDeviceConfig merges the file-based configuration: device → group → global.

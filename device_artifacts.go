@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fido-device-onboard/go-fdo/fsim"
@@ -45,7 +47,14 @@ func safeName(n string) string {
 }
 
 // fetchArtifact returns a local path holding the artifact, downloading it if it is not cached.
-func fetchArtifact(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir string, a RemoteArtifact) (string, error) {
+// errArtifactsNotReady means some artifacts are still downloading in the background.
+var errArtifactsNotReady = errors.New("artifacts are still downloading")
+
+// artifactDownloads tracks background downloads by cache path.
+var artifactDownloads sync.Map
+
+// artifactPath returns the cache path for an artifact and whether it is already cached.
+func artifactPath(cacheDir string, a RemoteArtifact) (string, bool, error) {
 	key := strings.ToLower(a.SHA256)
 	if key == "" && a.CacheKey != "" {
 		h := sha256.Sum256([]byte(a.CacheKey))
@@ -56,14 +65,21 @@ func fetchArtifact(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir
 		key = "url-" + hex.EncodeToString(h[:8])
 	} else if a.SHA256 != "" {
 		if b, err := hex.DecodeString(key); err != nil || len(b) != 32 {
-			return "", fmt.Errorf("artifact %q: bad sha256", a.Name)
+			return "", false, fmt.Errorf("artifact %q: bad sha256", a.Name)
 		}
 	}
-	dir := filepath.Join(cacheDir, key)
-	path := filepath.Join(dir, safeName(a.Name))
-	if st, err := os.Stat(path); err == nil && st.Size() > 0 && (a.SHA256 != "" || a.CacheKey != "") {
-		return path, nil
+	path := filepath.Join(cacheDir, key, safeName(a.Name))
+	st, err := os.Stat(path)
+	return path, err == nil && st.Size() > 0 && (a.SHA256 != "" || a.CacheKey != ""), nil
+}
+
+// fetchArtifact returns a local path holding the artifact, downloading it if it is not cached.
+func fetchArtifact(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir string, a RemoteArtifact) (string, error) {
+	path, cached, err := artifactPath(cacheDir, a)
+	if err != nil || cached {
+		return path, err
 	}
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
@@ -109,23 +125,64 @@ func fetchArtifact(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir
 
 // applyRemoteArtifacts downloads the provider's artifacts and adds them to cfg as inline BMO
 // images / payload files.
-func applyRemoteArtifacts(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir string, fc *FSIMConfig, arts []RemoteArtifact) error {
+// startArtifactDownload downloads an artifact in the background (once per cache path),
+// independent of any TO2 request.
+func startArtifactDownload(cfg DeviceConfigProviderConfig, cacheDir string, a RemoteArtifact, path string) {
+	if _, busy := artifactDownloads.LoadOrStore(path, true); busy {
+		return
+	}
+	go func() {
+		defer artifactDownloads.Delete(path)
+		if _, err := fetchArtifact(context.Background(), cfg, cacheDir, a); err != nil {
+			log.Printf("Artifact background download failed: %v", err)
+		}
+	}()
+}
+
+// prefetchArtifacts starts background downloads for artifacts that are not cached and
+// returns the names still pending.
+func prefetchArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, arts []RemoteArtifact) ([]string, error) {
+	var pending []string
+	for _, a := range arts {
+		path, cached, err := artifactPath(cacheDir, a)
+		if err != nil {
+			return nil, err
+		}
+		if !cached {
+			startArtifactDownload(cfg, cacheDir, a, path)
+			pending = append(pending, a.Name)
+		}
+	}
+	return pending, nil
+}
+
+// applyRemoteArtifacts adds the provider's artifacts to fc as inline BMO images / payload
+// files. Downloads never run inside a TO2 request: if any artifact is not cached yet, its
+// download is started in the background and errArtifactsNotReady is returned (the device
+// gets none of them this time, rather than a partial set or a stalled connection).
+func applyRemoteArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, fc *FSIMConfig, arts []RemoteArtifact) error {
 	for _, a := range arts {
 		if a.MIME == "" || strings.Contains(a.MIME, ":") || a.URL == "" {
 			return fmt.Errorf("artifact %q: mime and url are required", a.Name)
 		}
-		path, err := fetchArtifact(ctx, cfg, cacheDir, a)
-		if err != nil {
-			return err
+		if a.FSIM != "bmo" && a.FSIM != "payload" {
+			return fmt.Errorf("artifact %q: fsim must be bmo or payload", a.Name)
 		}
-		switch a.FSIM {
-		case "bmo":
+	}
+	pending, err := prefetchArtifacts(cfg, cacheDir, arts)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("%w: %s", errArtifactsNotReady, strings.Join(pending, ", "))
+	}
+	for _, a := range arts {
+		path, _, _ := artifactPath(cacheDir, a)
+		if a.FSIM == "bmo" {
 			fc.BMOFile = ""
 			fc.BMOFiles = append(fc.BMOFiles, a.MIME+":"+path)
-		case "payload":
+		} else {
 			fc.PayloadFiles = append(fc.PayloadFiles, a.MIME+":"+path)
-		default:
-			return fmt.Errorf("artifact %q: fsim must be bmo or payload", a.Name)
 		}
 	}
 	return nil
@@ -172,4 +229,34 @@ func (h providerLogHandler) HandleLog(_ context.Context, mimeType, name string, 
 	}
 	log.Printf("Payload log forwarded: %s (%d bytes)", name, len(li.Data))
 	return nil
+}
+
+// prefetchHandler lets the provider warm the artifact cache for a device ahead of its
+// onboarding (e.g. when a BMO image is assigned). Auth: the provider's bearer token.
+// Response: {"pending": [names still downloading]}.
+func prefetchHandler(token string, ds *DeviceStorageManager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token == "" || r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		raw, err := hex.DecodeString(strings.ReplaceAll(r.PathValue("guid"), "-", ""))
+		if err != nil || len(raw) != 16 {
+			http.Error(w, "bad guid", http.StatusBadRequest)
+			return
+		}
+		var guid protocol.GUID
+		copy(guid[:], raw)
+		pending, err := ds.PrefetchArtifacts(r.Context(), guid)
+		if err != nil {
+			log.Printf("Artifact prefetch for %x: %v", raw, err)
+			http.Error(w, "prefetch failed", http.StatusBadGateway)
+			return
+		}
+		if pending == nil {
+			pending = []string{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"pending": pending})
+	}
 }

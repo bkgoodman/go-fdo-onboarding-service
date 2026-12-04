@@ -982,6 +982,9 @@ func startServer(ctx context.Context, state *sqlite.DB, deviceStorage *DeviceSto
 	// Set up HTTP server
 	mux := http.NewServeMux()
 	mux.Handle("POST /fdo/{fdoVer}/msg/{msg}", handler)
+	if config.DeviceConfigProvider.URL != "" {
+		mux.HandleFunc("POST /api/v1/device-config/{guid}/prefetch", prefetchHandler(config.DeviceConfigProvider.Token, deviceStorage))
+	}
 
 	// Set up DID document serving — must happen before voucher receiver and pull service
 	// because FDOKeyAuth for both push and pull requires the owner signing key.
