@@ -101,7 +101,7 @@ go build -o fdo-onboarding-service .
 # Print existing owner public keys (PEM format)
 ./fdo-onboarding-service -config config.yaml -print-owner-key
 
-# Import owner private key from PEM file
+# Import owner private key from PEM file (replaces an existing key of the same type)
 ./fdo-onboarding-service -config config.yaml -import-owner-key owner_key.pem
 ```
 

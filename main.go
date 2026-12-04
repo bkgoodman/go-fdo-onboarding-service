@@ -83,7 +83,7 @@ var (
 	debug            = flag.Bool("debug", false, "Enable debug logging")
 	generateOwnerKey = flag.Bool("generate-owner-key", false, "Generate new owner keys and exit")
 	printOwnerKey    = flag.Bool("print-owner-key", false, "Print owner public keys in PEM format and exit")
-	importOwnerKey   = flag.String("import-owner-key", "", "Import owner private key from PEM file and exit")
+	importOwnerKey   = flag.String("import-owner-key", "", "Import owner private key from PEM file (replaces the existing key of the same type) and exit")
 
 	// Voucher receiver token management flags
 	listReceiverTokens   = flag.Bool("list-receiver-tokens", false, "List all voucher receiver tokens and exit")
@@ -748,6 +748,11 @@ func importOwnerPrivateKey(ctx context.Context, state *sqlite.DB, pemFile string
 		return fmt.Errorf("failed to parse private key")
 	}
 
+	// Replace any existing key of this type (owner_keys uses INSERT OR IGNORE, and EC keys
+	// have a NULL rsa_bits, so a plain add would keep the old key or create a duplicate row).
+	if _, err := state.DB().ExecContext(ctx, `DELETE FROM owner_keys WHERE type = ?`, int(keyType)); err != nil {
+		return fmt.Errorf("error removing existing %s owner key: %w", keyType, err)
+	}
 	// Add to database
 	if err := state.AddOwnerKey(keyType, privKey, nil); err != nil {
 		return fmt.Errorf("error adding owner key to database: %w", err)
