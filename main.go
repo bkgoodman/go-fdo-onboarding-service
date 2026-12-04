@@ -1379,7 +1379,7 @@ func loadWiFiConfig(filePath string) (*fsim.WiFiOwner, error) {
 func newHandler(ctx context.Context, rvInfo [][]protocol.RvInstruction, state *sqlite.DB, deviceStorage *DeviceStorageManager, replacementPolicy fdo.VoucherReplacementPolicy, dispatcher *TO0Dispatcher) (*transport.Handler, error) {
 	aio := fdo.AllInOne{
 		DIAndOwner:         state,
-		RendezvousAndOwner: withOwnerAddrs{DB: state, RVInfo: rvInfo, VoucherSource: config.VoucherSource, Dispatcher: dispatcher},
+		RendezvousAndOwner: withOwnerAddrs{DB: state, RVInfo: rvInfo},
 	}
 	autoExtend := aio.Extend
 
@@ -1428,7 +1428,9 @@ func newHandler(ctx context.Context, rvInfo [][]protocol.RvInstruction, state *s
 		},
 		TO1Responder: &fdo.TO1Server{
 			Session: state,
-			RVBlobs: state,
+			// Unknown devices: fetch the voucher from voucher_source and self-register (rendezvous
+			// and owner are the same service here).
+			RVBlobs: withOwnerAddrs{DB: state, RVInfo: rvInfo, VoucherSource: config.VoucherSource, Register: aio.RegisterOwnerAddr},
 		},
 		TO2Responder: &fdo.TO2Server{
 			Session:         state,
@@ -1451,13 +1453,14 @@ type withOwnerAddrs struct {
 	// Optional: on a TO1 lookup for an unknown device, fetch its voucher from the shared voucher
 	// store and register a rendezvous blob for it (e.g. vouchers assigned to another FDO service).
 	VoucherSource VoucherSourceConfig
-	Dispatcher    *TO0Dispatcher
+	// Register creates the local RV blob for a voucher (fdo.AllInOne.RegisterOwnerAddr).
+	Register func(context.Context, fdo.Voucher) error
 }
 
 // RVBlob wraps the database lookup with on-demand voucher_source registration.
 func (s withOwnerAddrs) RVBlob(ctx context.Context, guid protocol.GUID) (*cose.Sign1[protocol.To1d, []byte], *fdo.Voucher, error) {
 	blob, ov, err := s.DB.RVBlob(ctx, guid)
-	if err == nil || s.VoucherSource.URL == "" || s.Dispatcher == nil || !errors.Is(err, fdo.ErrNotFound) {
+	if err == nil || s.VoucherSource.URL == "" || s.Register == nil || !errors.Is(err, fdo.ErrNotFound) {
 		return blob, ov, err
 	}
 	v, info, srcErr := fetchVoucherAndInfoFromSource(ctx, s.VoucherSource, guid)
@@ -1472,12 +1475,12 @@ func (s withOwnerAddrs) RVBlob(ctx context.Context, guid protocol.GUID) (*cose.S
 		guid[:], info.Serial, info.Model, time.Now().UnixMicro()); e != nil {
 		log.Printf("TO1: recording voucher_source metadata: %v", e)
 	}
-	s.Dispatcher.SubmitVoucher(ctx, v)
-	for i := 0; i < 20; i++ { // TO0 runs asynchronously (to our own RV); wait briefly for the blob
-		time.Sleep(500 * time.Millisecond)
-		if blob, ov, err = s.DB.RVBlob(ctx, guid); err == nil {
-			return blob, ov, nil
-		}
+	if regErr := s.Register(ctx, *v); regErr != nil {
+		log.Printf("TO1: registering RV blob for %x: %v", guid[:], regErr)
+		return nil, nil, err
+	}
+	if blob, ov, err = s.DB.RVBlob(ctx, guid); err == nil {
+		return blob, ov, nil
 	}
 	return nil, nil, err
 }
