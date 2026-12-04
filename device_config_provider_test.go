@@ -87,3 +87,21 @@ func TestDeviceConfigProvider_BadPayloadRejected(t *testing.T) {
 		t.Fatal("expected missing mime to be rejected")
 	}
 }
+
+func TestEnrollViaProvider(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/enroll") || r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":"` + base64.StdEncoding.EncodeToString([]byte("CERTPEM")) + `","metadata":{"cert_format":"pem"}}`))
+	}))
+	defer srv.Close()
+	data, md, err := enrollViaProvider(context.Background(), DeviceConfigProviderConfig{URL: srv.URL, Token: "tok"}, protocol.GUID{1}, "device-mtls-cert", 3, []byte("CSR"), nil)
+	if err != nil || string(data) != "CERTPEM" || md["cert_format"] != "pem" {
+		t.Fatalf("got %q %v %v", data, md, err)
+	}
+	if _, _, err := enrollViaProvider(context.Background(), DeviceConfigProviderConfig{URL: srv.URL, Token: "wrong"}, protocol.GUID{1}, "x", 3, []byte("CSR"), nil); err == nil {
+		t.Fatal("expected error with wrong token")
+	}
+}

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -106,4 +107,52 @@ func applyRemoteDeviceConfig(cfg *FSIMConfig, rc *RemoteDeviceConfig) error {
 		cfg.InlinePayloads = append(cfg.InlinePayloads, InlinePayload{MIME: p.MIME, Name: name, Data: data})
 	}
 	return nil
+}
+
+// enrollViaProvider forwards an Enrolled Credentials request (e.g. a CSR) to the provider:
+// POST <url>/<guid hex>/enroll {credential_id, credential_type, data (base64), metadata}
+// and expects {data (base64), metadata}.
+func enrollViaProvider(ctx context.Context, cfg DeviceConfigProviderConfig, guid protocol.GUID, credentialID string, credentialType int, requestData []byte, metadata map[string]any) ([]byte, map[string]any, error) {
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	body, err := json.Marshal(map[string]any{
+		"credential_id": credentialID, "credential_type": credentialType,
+		"data": base64.StdEncoding.EncodeToString(requestData), "metadata": metadata,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	url := strings.TrimRight(cfg.URL, "/") + "/" + hex.EncodeToString(guid[:]) + "/enroll"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cfg.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("enrollment provider: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, nil, fmt.Errorf("enrollment provider returned HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Data     string         `json:"data"`
+		Metadata map[string]any `json:"metadata"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20)).Decode(&out); err != nil {
+		return nil, nil, fmt.Errorf("enrollment provider: bad JSON: %w", err)
+	}
+	data, err := base64.StdEncoding.DecodeString(out.Data)
+	if err != nil || len(data) == 0 {
+		return nil, nil, fmt.Errorf("enrollment provider: bad or empty data")
+	}
+	return data, out.Metadata, nil
 }

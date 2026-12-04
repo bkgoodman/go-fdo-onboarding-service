@@ -1840,10 +1840,12 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 
 			// Add handler for enrollment requests (CSR signing, etc.)
 			credentialsOwner.OnEnrollmentRequest = func(credentialID string, credentialType int, requestData []byte, metadata map[string]any) (responseData []byte, responseMetadata map[string]any, err error) {
-				fmt.Printf("[fdo.credentials] SERVER received CSR:\n")
-				fmt.Printf("  ID:   %s\n", credentialID)
-				fmt.Printf("  Type: %d\n", credentialType)
-				fmt.Printf("  CSR:  %s\n", string(requestData))
+				fmt.Printf("[fdo.credentials] SERVER received enrollment request: id=%s type=%d (%d bytes)\n", credentialID, credentialType, len(requestData))
+
+				// Signing is delegated to the management service when a provider is configured.
+				if config.DeviceConfigProvider.URL != "" {
+					return enrollViaProvider(ctx, config.DeviceConfigProvider, guid, credentialID, credentialType, requestData, metadata)
+				}
 
 				// For demo purposes, return a fake signed certificate + CA bundle
 				fakeCert := fmt.Sprintf("-----BEGIN CERTIFICATE-----\nSigned certificate for %s\n-----END CERTIFICATE-----\n", credentialID)
