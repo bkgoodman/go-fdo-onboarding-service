@@ -507,8 +507,15 @@ Response (all fields optional; HTTP 404 = nothing for this device):
 {"sysconfig":["hostname=edge-01"],
  "credentials":["password:admin:admin:s3cret"],
  "pubkey_requests":["ssh-ed25519:device_info"],
- "payloads":[{"mime":"application/vnd.fdo.ssh-authorized-keys","name":"authorized_keys","data":"<base64>"}]}
+ "payloads":[{"mime":"application/vnd.fdo.ssh-authorized-keys","name":"authorized_keys","data":"<base64>"}],
+ "bmo_files":["meta:https://images.example/ubuntu.meta"],
+ "bmo_expected_hash":"<hex sha256, url mode>",
+ "bmo_meta_signer_pem":"-----BEGIN PUBLIC KEY-----...",
+ "bmo_tls_ca_pem":"-----BEGIN CERTIFICATE-----..."}
 ```
+
+`bmo_*` replace the file-based BMO settings for that device; only URL (`type:url:URL`) and
+meta (`meta:URL`) delivery are accepted from the provider (no inline files).
 
 `payloads` are sent with `fdo.payload` (RequireAck). On provider errors the service logs a
 warning and falls back to the global configuration.

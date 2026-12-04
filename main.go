@@ -1700,6 +1700,9 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 			if err != nil {
 				log.Fatalf("BMO: %v", err)
 			}
+			if len(fsimConfig.BMOTlsCAPEM) > 0 {
+				tlsCA = fsimConfig.BMOTlsCAPEM
+			}
 			expectedHash, err := loadBMOExpectedHash(fsimConfig.BMOExpectedHash)
 			if err != nil {
 				log.Fatalf("BMO: %v", err)
@@ -1707,6 +1710,9 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 			metaSigner, err := loadBMOMetaSigner(fsimConfig.BMOMetaSigner)
 			if err != nil {
 				log.Fatalf("BMO: %v", err)
+			}
+			if len(fsimConfig.BMOMetaSignerPEM) > 0 {
+				metaSigner = fsimConfig.BMOMetaSignerPEM
 			}
 
 			// Handle multi-file mode (with RequireAck for inline, automatic for URL/meta)

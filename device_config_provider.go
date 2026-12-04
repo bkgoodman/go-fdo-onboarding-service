@@ -39,7 +39,13 @@ type RemoteDeviceConfig struct {
 	Sysconfig      []string `json:"sysconfig"`
 	Credentials    []string `json:"credentials"`
 	PubkeyRequests []string `json:"pubkey_requests"`
-	Payloads       []struct {
+	// BMO (fdo.bmo): URL or meta-URL delivery only ("type:url:URL", "meta:URL"); inline files are
+	// not accepted from the provider. Replaces the file-based BMO settings when present.
+	BMOFiles         []string `json:"bmo_files"`
+	BMOExpectedHash  string   `json:"bmo_expected_hash"`   // hex SHA-256 of the image (url mode)
+	BMOMetaSignerPEM string   `json:"bmo_meta_signer_pem"` // public key that signs meta payloads
+	BMOTlsCAPEM      string   `json:"bmo_tls_ca_pem"`      // CA for the image/meta HTTPS server
+	Payloads         []struct {
 		MIME string `json:"mime"`
 		Name string `json:"name"`
 		Data string `json:"data"` // base64
@@ -92,6 +98,20 @@ func applyRemoteDeviceConfig(cfg *FSIMConfig, rc *RemoteDeviceConfig) error {
 	cfg.Sysconfig = append(cfg.Sysconfig, rc.Sysconfig...)
 	cfg.Credentials = append(cfg.Credentials, rc.Credentials...)
 	cfg.PubkeyRequests = append(cfg.PubkeyRequests, rc.PubkeyRequests...)
+	if len(rc.BMOFiles) > 0 {
+		for _, spec := range rc.BMOFiles {
+			parsed, err := parseBMOSpec(spec)
+			if err != nil {
+				return fmt.Errorf("device config provider: %w", err)
+			}
+			if parsed.Mode == bmoModeInline {
+				return fmt.Errorf("device config provider: inline BMO files are not allowed (%q); use url or meta mode", spec)
+			}
+		}
+		cfg.BMOFile, cfg.BMOFiles = "", rc.BMOFiles
+		cfg.BMOExpectedHash, cfg.BMOMetaSigner, cfg.BMOTlsCA = rc.BMOExpectedHash, "", ""
+		cfg.BMOMetaSignerPEM, cfg.BMOTlsCAPEM = []byte(rc.BMOMetaSignerPEM), []byte(rc.BMOTlsCAPEM)
+	}
 	for i, p := range rc.Payloads {
 		if p.MIME == "" {
 			return fmt.Errorf("device config provider: payload %d has no mime type", i)

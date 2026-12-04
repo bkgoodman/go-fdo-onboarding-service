@@ -27,6 +27,9 @@ type FSIMConfig struct {
 
 	// InlinePayloads come from the device config provider (not settable in YAML).
 	InlinePayloads []InlinePayload `yaml:"-"`
+	// Inline BMO trust material from the device config provider (instead of bmo_tls_ca / bmo_meta_signer files).
+	BMOTlsCAPEM      []byte `yaml:"-"`
+	BMOMetaSignerPEM []byte `yaml:"-"`
 }
 
 // DeviceConfig represents a device-specific configuration file

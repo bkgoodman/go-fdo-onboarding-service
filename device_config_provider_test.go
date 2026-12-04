@@ -105,3 +105,21 @@ func TestEnrollViaProvider(t *testing.T) {
 		t.Fatal("expected error with wrong token")
 	}
 }
+
+func TestDeviceConfigProvider_BMO(t *testing.T) {
+	cfg := &FSIMConfig{BMOFile: "local.efi", BMOMetaSigner: "/keys/signer.pem"}
+	rc := &RemoteDeviceConfig{
+		BMOFiles:         []string{"meta:https://images.example/ubuntu.meta"},
+		BMOMetaSignerPEM: "-----BEGIN PUBLIC KEY-----\nX\n-----END PUBLIC KEY-----\n",
+	}
+	if err := applyRemoteDeviceConfig(cfg, rc); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BMOFile != "" || len(cfg.BMOFiles) != 1 || cfg.BMOMetaSigner != "" || len(cfg.BMOMetaSignerPEM) == 0 {
+		t.Fatalf("provider BMO not applied: %+v", cfg)
+	}
+	bad := &RemoteDeviceConfig{BMOFiles: []string{"application/efi:/etc/passwd"}}
+	if err := applyRemoteDeviceConfig(&FSIMConfig{}, bad); err == nil {
+		t.Fatal("inline BMO file from provider must be rejected")
+	}
+}
