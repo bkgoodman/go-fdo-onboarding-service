@@ -38,11 +38,24 @@ func guidString(g protocol.GUID, form string) string {
 	return h
 }
 
+// SourceVoucherInfo is optional metadata the voucher store returned with the voucher.
+type SourceVoucherInfo struct {
+	Serial string // e.g. service tag ("serviceTag" / "serial")
+	Model  string // e.g. "deviceType" / "model"
+}
+
 // fetchVoucherFromSource returns fdo.ErrNotFound if the store has no voucher for guid.
 // The response may be the voucher (PEM or CBOR) or JSON with a "voucher" text field.
 func fetchVoucherFromSource(ctx context.Context, cfg VoucherSourceConfig, guid protocol.GUID) (*fdo.Voucher, error) {
+	v, _, err := fetchVoucherAndInfoFromSource(ctx, cfg, guid)
+	return v, err
+}
+
+// fetchVoucherAndInfoFromSource is fetchVoucherFromSource plus the store's metadata.
+func fetchVoucherAndInfoFromSource(ctx context.Context, cfg VoucherSourceConfig, guid protocol.GUID) (*fdo.Voucher, SourceVoucherInfo, error) {
+	var info SourceVoucherInfo
 	if cfg.URL == "" {
-		return nil, fdo.ErrNotFound
+		return nil, info, fdo.ErrNotFound
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
@@ -53,13 +66,13 @@ func fetchVoucherFromSource(ctx context.Context, cfg VoucherSourceConfig, guid p
 	url := strings.TrimRight(cfg.URL, "/") + "/" + guidString(guid, cfg.GUIDForm)
 	body, status, err := getWithAuth(ctx, url, cfg.Username, cfg.Password)
 	if err != nil {
-		return nil, fmt.Errorf("voucher source: %w", err)
+		return nil, info, fmt.Errorf("voucher source: %w", err)
 	}
 	if status == http.StatusNotFound {
-		return nil, fdo.ErrNotFound
+		return nil, info, fdo.ErrNotFound
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("voucher source returned HTTP %d", status)
+		return nil, info, fmt.Errorf("voucher source returned HTTP %d", status)
 	}
 	text := string(body)
 	var js map[string]any
@@ -70,9 +83,22 @@ func fetchVoucherFromSource(ctx context.Context, cfg VoucherSourceConfig, guid p
 				break
 			}
 		}
+		for _, k := range []string{"serviceTag", "serial"} {
+			if v, ok := js[k].(string); ok && v != "" {
+				info.Serial = v
+				break
+			}
+		}
+		for _, k := range []string{"deviceType", "model"} {
+			if v, ok := js[k].(string); ok && v != "" {
+				info.Model = v
+				break
+			}
+		}
 	}
 	text = strings.Replace(text, "FDO OWNERSHIP VOUCHER", "OWNERSHIP VOUCHER", 2)
-	return fdo.ParseVoucherString(text)
+	v, err := fdo.ParseVoucherString(text)
+	return v, info, err
 }
 
 func getWithAuth(ctx context.Context, url, user, pass string) ([]byte, int, error) {

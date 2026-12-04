@@ -55,10 +55,15 @@ func (m *DeviceStorageManager) Voucher(ctx context.Context, guid protocol.GUID) 
 		if err != nil {
 			if err == fdo.ErrNotFound {
 				// Last resort: the shared voucher store (voucher_source), if configured.
-				if v, srcErr := fetchVoucherFromSource(ctx, m.Config.VoucherSource, guid); srcErr == nil {
-					log.Printf("✓ Voucher fetched from voucher_source for device GUID: %s", guidStr)
+				if v, info, srcErr := fetchVoucherAndInfoFromSource(ctx, m.Config.VoucherSource, guid); srcErr == nil {
+					log.Printf("✓ Voucher fetched from voucher_source for device GUID: %s (serial %q)", guidStr, info.Serial)
 					if err := m.DB.AddVoucher(ctx, v); err != nil {
 						fmt.Fprintf(os.Stderr, "Warning: Failed to cache voucher in database: %v\n", err)
+					}
+					// Record serial/model like a voucher upload, so events can carry the service tag.
+					if _, err := m.DB.DB().ExecContext(ctx, `INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, ?, ?, '', 'voucher_source', '', ?, 0)`,
+						guid[:], info.Serial, info.Model, time.Now().UnixMicro()); err != nil {
+						fmt.Fprintf(os.Stderr, "Warning: Failed to record voucher_source metadata: %v\n", err)
 					}
 					return v, nil
 				} else if srcErr != fdo.ErrNotFound {
