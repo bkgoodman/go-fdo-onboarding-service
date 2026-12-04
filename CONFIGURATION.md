@@ -514,7 +514,7 @@ Response (all fields optional; HTTP 404 = nothing for this device):
  "bmo_tls_ca_pem":"-----BEGIN CERTIFICATE-----..."}
 ```
 
-`artifacts` are files the service downloads (with the provider token, verified by `sha256`, cached in
+`artifacts` are files the service downloads (with the provider token, verified by `sha256`; `cache_key` marks immutable content without a hash), cached in
 `device_config_provider.cache_dir`, default `<database dir>/artifacts`) and delivers inline:
 `{"fsim":"bmo","mime":"application/x-uefi-image","name":"ubuntu.efi","url":"...","sha256":"..."}` or
 `"fsim":"payload"` (e.g. the installer ISO). Device diagnostic logs (`fdo.payload` `*-log`) are POSTed to

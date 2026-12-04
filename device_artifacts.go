@@ -31,6 +31,9 @@ type RemoteArtifact struct {
 	Name   string `json:"name"`   // file name presented to the device
 	URL    string `json:"url"`    // fetched with the provider token
 	SHA256 string `json:"sha256"` // optional hex; verified and used as cache key
+	// CacheKey identifies immutable content when no sha256 is known (e.g. a catalog binary id);
+	// a cached file with the same key is reused.
+	CacheKey string `json:"cache_key"`
 }
 
 func safeName(n string) string {
@@ -44,15 +47,21 @@ func safeName(n string) string {
 // fetchArtifact returns a local path holding the artifact, downloading it if it is not cached.
 func fetchArtifact(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir string, a RemoteArtifact) (string, error) {
 	key := strings.ToLower(a.SHA256)
+	if key == "" && a.CacheKey != "" {
+		h := sha256.Sum256([]byte(a.CacheKey))
+		key = "key-" + hex.EncodeToString(h[:16])
+	}
 	if key == "" {
 		h := sha256.Sum256([]byte(a.URL))
 		key = "url-" + hex.EncodeToString(h[:8])
-	} else if b, err := hex.DecodeString(key); err != nil || len(b) != 32 {
-		return "", fmt.Errorf("artifact %q: bad sha256", a.Name)
+	} else if a.SHA256 != "" {
+		if b, err := hex.DecodeString(key); err != nil || len(b) != 32 {
+			return "", fmt.Errorf("artifact %q: bad sha256", a.Name)
+		}
 	}
 	dir := filepath.Join(cacheDir, key)
 	path := filepath.Join(dir, safeName(a.Name))
-	if st, err := os.Stat(path); err == nil && st.Size() > 0 && a.SHA256 != "" {
+	if st, err := os.Stat(path); err == nil && st.Size() > 0 && (a.SHA256 != "" || a.CacheKey != "") {
 		return path, nil
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {

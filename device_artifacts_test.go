@@ -89,3 +89,22 @@ func TestProviderLogHandler_Forwards(t *testing.T) {
 		t.Fatalf("forwarded: %v", got)
 	}
 }
+
+func TestArtifacts_CacheKeyReuse(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write([]byte("iso-bytes"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	a := RemoteArtifact{FSIM: "payload", MIME: "application/x-iso9660-image", Name: "u.iso", URL: srv.URL, CacheKey: "catalog:1234"}
+	for i := 0; i < 2; i++ {
+		if err := applyRemoteArtifacts(context.Background(), DeviceConfigProviderConfig{}, dir, &FSIMConfig{}, []RemoteArtifact{a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("cache_key should avoid the second download (downloads=%d)", hits)
+	}
+}
