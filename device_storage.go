@@ -54,6 +54,16 @@ func (m *DeviceStorageManager) Voucher(ctx context.Context, guid protocol.GUID) 
 		voucher, err := m.loadVoucherFromFile(guid)
 		if err != nil {
 			if err == fdo.ErrNotFound {
+				// Last resort: the shared voucher store (voucher_source), if configured.
+				if v, srcErr := fetchVoucherFromSource(ctx, m.Config.VoucherSource, guid); srcErr == nil {
+					log.Printf("✓ Voucher fetched from voucher_source for device GUID: %s", guidStr)
+					if err := m.DB.AddVoucher(ctx, v); err != nil {
+						fmt.Fprintf(os.Stderr, "Warning: Failed to cache voucher in database: %v\n", err)
+					}
+					return v, nil
+				} else if srcErr != fdo.ErrNotFound {
+					log.Printf("✗ voucher_source lookup failed for %s: %v", guidStr, srcErr)
+				}
 				log.Printf("✗ ERROR: Voucher not found for device GUID: %s", guidStr)
 				log.Printf("  Expected voucher file: %s/%s.fdoov", m.VoucherDir, guidStr)
 				log.Printf("  Device cannot onboard without a valid voucher")

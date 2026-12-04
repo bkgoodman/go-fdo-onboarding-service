@@ -121,6 +121,7 @@ type Config struct {
 	VoucherReceiver      VoucherReceiverConfig      `yaml:"voucher_receiver"`
 	EventWebhook         EventWebhookConfig         `yaml:"event_webhook"`
 	DeviceConfigProvider DeviceConfigProviderConfig `yaml:"device_config_provider"`
+	VoucherSource        VoucherSourceConfig        `yaml:"voucher_source"`
 
 	// DID identity configuration
 	DID DIDConfig `yaml:"did"`

@@ -14,6 +14,7 @@ Device onboarding settings use a three-level hierarchy: **Global defaults** → 
 - [Server Configuration](#server-configuration)
 - [Device Onboarding Settings](#device-onboarding-settings)
 - [Device Storage & Templates](#device-storage--templates)
+- [Voucher Source](#voucher-source)
 - [Device Config Provider](#device-config-provider)
 - [Event Webhook](#event-webhook)
 - [Voucher Receiver (Push)](#voucher-receiver-push)
@@ -471,6 +472,22 @@ fsim:
 3. Add or override any `fsim:` settings for this specific device
 
 ---
+
+## Voucher Source
+
+Optional shared voucher store, consulted when a device's voucher is neither in the local
+database nor in `voucher_dir`. The fetched voucher is cached locally.
+
+```yaml
+voucher_source:
+  url: "http://fido-owner.example/api/v1/owner/vouchers"  # GET <url>/<guid>
+  guid_form: uuid          # hex (default) or uuid (8-4-4-4-12)
+  username: apiUser        # HTTP Digest or Basic (optional)
+  password: "..."
+  timeout: 15s
+```
+
+The response may be the voucher (PEM/CBOR) or JSON with a `voucher` text field. HTTP 404 = no voucher.
 
 ## Device Config Provider
 
