@@ -1844,7 +1844,8 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 
 				// Signing is delegated to the management service when a provider is configured.
 				if config.DeviceConfigProvider.URL != "" {
-					return enrollViaProvider(ctx, config.DeviceConfigProvider, guid, credentialID, credentialType, requestData, metadata)
+					// ctx belongs to the TO2 message that created the modules and is canceled by now.
+					return enrollViaProvider(context.Background(), config.DeviceConfigProvider, guid, credentialID, credentialType, requestData, metadata)
 				}
 
 				// For demo purposes, return a fake signed certificate + CA bundle
