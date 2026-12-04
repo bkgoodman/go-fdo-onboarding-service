@@ -487,7 +487,7 @@ voucher_source:
   timeout: 15s
 ```
 
-The response may be the voucher (PEM/CBOR) or JSON with a `voucher` text field. HTTP 404 = no voucher.
+The response may be the voucher (PEM/CBOR) or JSON with a `voucher` or `voucherData` text field (the DAP Java FDO owner returns `voucherData`). HTTP 404 = no voucher.
 
 ## Device Config Provider
 

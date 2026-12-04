@@ -64,7 +64,7 @@ func fetchVoucherFromSource(ctx context.Context, cfg VoucherSourceConfig, guid p
 	text := string(body)
 	var js map[string]any
 	if json.Unmarshal(body, &js) == nil {
-		for _, k := range []string{"voucher", "data", "ownershipVoucher"} {
+		for _, k := range []string{"voucher", "voucherData", "data", "ownershipVoucher"} {
 			if v, ok := js[k].(string); ok && v != "" {
 				text = v
 				break
