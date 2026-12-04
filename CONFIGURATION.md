@@ -519,6 +519,7 @@ Body:
 
 - `serial` / `model` come from the voucher upload (`voucher_receiver`, form fields `serial`, `model`), if known.
 - `credentials` lists what the device registered through `fdo.credentials` (public keys, `device_info`) during that TO2.
+- `device` (TO2 Completed) is the devmod the device reported: os, arch, version, device, serial, bin, modules.
 - "TO2 Completed" is sent by the server when the last owner ServiceInfo module finishes (go-fdo itself emits TO2 events only on the client side).
 - Delivery is asynchronous and best-effort (one attempt, errors logged).
 

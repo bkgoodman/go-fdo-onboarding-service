@@ -1504,12 +1504,13 @@ type moduleStateMachines struct {
 }
 
 type moduleStateMachineState struct {
-	Name string
-	Impl serviceinfo.OwnerModule
-	Next func() (string, serviceinfo.OwnerModule, bool)
-	Stop func()
-	GUID protocol.GUID
-	Done bool
+	Name   string
+	Impl   serviceinfo.OwnerModule
+	Next   func() (string, serviceinfo.OwnerModule, bool)
+	Stop   func()
+	GUID   protocol.GUID
+	Done   bool
+	Device map[string]any
 }
 
 func (s moduleStateMachines) Module(ctx context.Context) (string, serviceinfo.OwnerModule, error) {
@@ -1538,7 +1539,7 @@ func (s moduleStateMachines) NextModule(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("error getting GUID: %w", err)
 		}
 
-		_, modules, _, err := s.DB.Devmod(ctx)
+		devmod, modules, _, err := s.DB.Devmod(ctx)
 		if err != nil {
 			return false, fmt.Errorf("error getting devmod: %w", err)
 		}
@@ -1547,6 +1548,10 @@ func (s moduleStateMachines) NextModule(ctx context.Context) (bool, error) {
 			Next: next,
 			Stop: stop,
 			GUID: guid,
+			Device: map[string]any{
+				"os": devmod.Os, "arch": devmod.Arch, "version": devmod.Version, "device": devmod.Device,
+				"serial": string(devmod.Serial), "bin": devmod.Bin, "modules": modules,
+			},
 		}
 		s.states[token] = module
 	}
@@ -1558,7 +1563,7 @@ func (s moduleStateMachines) NextModule(ctx context.Context) (bool, error) {
 		// the client side, so the server signals TO2 completion to the event sink here.
 		module.Done = true
 		guid := module.GUID
-		eventWebhook.HandleEvent(ctx, fdo.Event{Type: fdo.EventTypeTO2Completed, Timestamp: time.Now(), GUID: &guid, ProtocolVersion: protocol.Version(config.FDOVersion)})
+		eventWebhook.HandleEventWithDevice(ctx, fdo.Event{Type: fdo.EventTypeTO2Completed, Timestamp: time.Now(), GUID: &guid, ProtocolVersion: protocol.Version(config.FDOVersion)}, module.Device)
 	}
 	return valid, nil
 }

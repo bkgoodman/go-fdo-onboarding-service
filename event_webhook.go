@@ -46,6 +46,7 @@ type WebhookEvent struct {
 	Serial          string              `json:"serial,omitempty"`
 	Model           string              `json:"model,omitempty"`
 	Credentials     []WebhookCredential `json:"credentials,omitempty"`
+	Device          map[string]any      `json:"device,omitempty"` // devmod reported by the device in TO2
 }
 
 // EventWebhook delivers events to the configured URL.
@@ -101,9 +102,18 @@ func (w *EventWebhook) RecordCredential(guid protocol.GUID, id string, credType 
 	w.creds[guid] = append(w.creds[guid], WebhookCredential{ID: id, Type: credType, Data: base64.StdEncoding.EncodeToString(data)})
 }
 
+// HandleEventWithDevice is HandleEvent plus the device's devmod (OS, arch, modules, ...).
+func (w *EventWebhook) HandleEventWithDevice(ctx context.Context, ev fdo.Event, device map[string]any) {
+	w.handle(ctx, ev, device)
+}
+
 // HandleEvent builds and sends the webhook body for selected events. Delivery is
 // asynchronous so the protocol is never blocked by the receiver.
 func (w *EventWebhook) HandleEvent(ctx context.Context, ev fdo.Event) {
+	w.handle(ctx, ev, nil)
+}
+
+func (w *EventWebhook) handle(ctx context.Context, ev fdo.Event, device map[string]any) {
 	if w == nil || !w.events[ev.Type.String()] {
 		return
 	}
@@ -111,6 +121,7 @@ func (w *EventWebhook) HandleEvent(ctx context.Context, ev fdo.Event) {
 		Event:           ev.Type.String(),
 		Timestamp:       ev.Timestamp,
 		ProtocolVersion: uint16(ev.ProtocolVersion),
+		Device:          device,
 	}
 	if ev.Error != nil {
 		body.Error = ev.Error.Error()
