@@ -1656,6 +1656,9 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 
 		if slices.Contains(modules, "fdo.payload") && (fsimConfig.PayloadFile != "" || len(fsimConfig.PayloadFiles) > 0 || len(fsimConfig.InlinePayloads) > 0) {
 			payloadOwner := &fsim.PayloadOwner{}
+			if config.DeviceConfigProvider.URL != "" {
+				payloadOwner.LogHandler = providerLogHandler{cfg: config.DeviceConfigProvider, guid: guid}
+			}
 
 			// Payloads supplied by the device config provider (e.g. SSH authorized keys)
 			for _, p := range fsimConfig.InlinePayloads {

@@ -21,9 +21,10 @@ import (
 // service asks an external management service for per-device FSIM settings, which are
 // merged on top of the file-based (device → group → global) configuration.
 type DeviceConfigProviderConfig struct {
-	URL     string        `yaml:"url"`     // base URL; GET <url>/<guid hex>. Empty = disabled
-	Token   string        `yaml:"token"`   // sent as "Authorization: Bearer <token>" if set
-	Timeout time.Duration `yaml:"timeout"` // per request; default 10s
+	URL      string        `yaml:"url"`       // base URL; GET <url>/<guid hex>. Empty = disabled
+	Token    string        `yaml:"token"`     // sent as "Authorization: Bearer <token>" if set
+	Timeout  time.Duration `yaml:"timeout"`   // per request; default 10s
+	CacheDir string        `yaml:"cache_dir"` // artifact cache; default <database dir>/artifacts
 }
 
 // InlinePayload is an fdo.payload item supplied by the config provider (not a file).
@@ -41,10 +42,11 @@ type RemoteDeviceConfig struct {
 	PubkeyRequests []string `json:"pubkey_requests"`
 	// BMO (fdo.bmo): URL or meta-URL delivery only ("type:url:URL", "meta:URL"); inline files are
 	// not accepted from the provider. Replaces the file-based BMO settings when present.
-	BMOFiles         []string `json:"bmo_files"`
-	BMOExpectedHash  string   `json:"bmo_expected_hash"`   // hex SHA-256 of the image (url mode)
-	BMOMetaSignerPEM string   `json:"bmo_meta_signer_pem"` // public key that signs meta payloads
-	BMOTlsCAPEM      string   `json:"bmo_tls_ca_pem"`      // CA for the image/meta HTTPS server
+	BMOFiles         []string         `json:"bmo_files"`
+	BMOExpectedHash  string           `json:"bmo_expected_hash"`   // hex SHA-256 of the image (url mode)
+	BMOMetaSignerPEM string           `json:"bmo_meta_signer_pem"` // public key that signs meta payloads
+	BMOTlsCAPEM      string           `json:"bmo_tls_ca_pem"`      // CA for the image/meta HTTPS server
+	Artifacts        []RemoteArtifact `json:"artifacts"`
 	Payloads         []struct {
 		MIME string `json:"mime"`
 		Name string `json:"name"`

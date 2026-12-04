@@ -242,6 +242,15 @@ func (m *DeviceStorageManager) LoadDeviceConfig(ctx context.Context, guid protoc
 	if err := applyRemoteDeviceConfig(cfg, rc); err != nil {
 		return nil, err
 	}
+	if rc != nil && len(rc.Artifacts) > 0 {
+		cacheDir := m.Config.DeviceConfigProvider.CacheDir
+		if cacheDir == "" {
+			cacheDir = filepath.Join(filepath.Dir(m.Config.Database.Path), "artifacts")
+		}
+		if err := applyRemoteArtifacts(ctx, m.Config.DeviceConfigProvider, cacheDir, cfg, rc.Artifacts); err != nil {
+			return nil, err
+		}
+	}
 	return cfg, nil
 }
 

@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: (C) 2026 Dell Technologies
+// SPDX-License-Identifier: Apache 2.0
+
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/fido-device-onboard/go-fdo/fsim"
+	"github.com/fido-device-onboard/go-fdo/protocol"
+)
+
+func TestArtifacts_DownloadVerifyCacheAndApply(t *testing.T) {
+	uki := []byte("MZ...fake-uki")
+	sum := sha256.Sum256(uki)
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write(uki)
+	}))
+	defer srv.Close()
+	cfg := DeviceConfigProviderConfig{URL: srv.URL, Token: "tok"}
+	dir := t.TempDir()
+	art := RemoteArtifact{FSIM: "bmo", MIME: "application/x-uefi-image", Name: "../../ubuntu.efi", URL: srv.URL + "/a", SHA256: hex.EncodeToString(sum[:])}
+	fc := &FSIMConfig{BMOFile: "old.efi"}
+	if err := applyRemoteArtifacts(context.Background(), cfg, dir, fc, []RemoteArtifact{art}); err != nil {
+		t.Fatal(err)
+	}
+	if fc.BMOFile != "" || len(fc.BMOFiles) != 1 || !strings.HasPrefix(fc.BMOFiles[0], "application/x-uefi-image:"+dir) || !strings.HasSuffix(fc.BMOFiles[0], "/ubuntu.efi") {
+		t.Fatalf("bmo files: %v", fc.BMOFiles)
+	}
+	got, _ := os.ReadFile(strings.TrimPrefix(fc.BMOFiles[0], "application/x-uefi-image:"))
+	if string(got) != string(uki) {
+		t.Fatal("cached content differs")
+	}
+	// second use comes from the cache
+	if err := applyRemoteArtifacts(context.Background(), cfg, dir, &FSIMConfig{}, []RemoteArtifact{art}); err != nil || hits != 1 {
+		t.Fatalf("expected cache hit (downloads=%d, err=%v)", hits, err)
+	}
+}
+
+func TestArtifacts_RejectsBadHashAndFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("tampered")) }))
+	defer srv.Close()
+	cfg := DeviceConfigProviderConfig{URL: srv.URL}
+	bad := RemoteArtifact{FSIM: "payload", MIME: "application/x-iso9660-image", Name: "x.iso", URL: srv.URL, SHA256: strings.Repeat("00", 32)}
+	if err := applyRemoteArtifacts(context.Background(), cfg, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{bad}); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("want sha256 mismatch, got %v", err)
+	}
+	for _, a := range []RemoteArtifact{{FSIM: "bmo", URL: srv.URL}, {FSIM: "other", MIME: "a/b", URL: srv.URL}, {FSIM: "bmo", MIME: "a:b", URL: srv.URL}} {
+		if err := applyRemoteArtifacts(context.Background(), cfg, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{a}); err == nil {
+			t.Errorf("expected rejection: %+v", a)
+		}
+	}
+}
+
+func TestProviderLogHandler_Forwards(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/01000000000000000000000000000000/log") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+	h := providerLogHandler{cfg: DeviceConfigProviderConfig{URL: srv.URL}, guid: protocol.GUID{1}}
+	if ok, _, _ := h.AcceptLog("text/plain", "install.log", 10, "text/plain"); !ok {
+		t.Fatal("log should be accepted")
+	}
+	if err := h.HandleLog(context.Background(), "application/x-iso9660-image", "ubuntu.iso", &fsim.PayloadLogInfo{Data: []byte("hello"), Source: "installer"}); err != nil {
+		t.Fatal(err)
+	}
+	if got["source"] != "installer" || got["data"] != base64.StdEncoding.EncodeToString([]byte("hello")) {
+		t.Fatalf("forwarded: %v", got)
+	}
+}
