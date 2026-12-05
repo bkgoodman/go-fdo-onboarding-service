@@ -1312,7 +1312,7 @@ type WiFiConfigEntry struct {
 
 // loadWiFiConfig loads WiFi network configurations from a JSON file
 func loadWiFiConfig(filePath string) (*fsim.WiFiOwner, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := readPayloadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read WiFi config file: %w", err)
 	}
@@ -1714,7 +1714,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 						log.Fatalf("invalid payload specification %q: expected type:file format", payloadSpec)
 					}
 					mimeType, filePath := parts[0], parts[1]
-					data, err := os.ReadFile(filePath)
+					data, err := readPayloadFile(filePath)
 					if err != nil {
 						log.Fatalf("error reading payload file %q: %v", filePath, err)
 					}
@@ -1723,7 +1723,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 				}
 			} else if fsimConfig.PayloadFile != "" {
 				// Single file mode (no RequireAck)
-				data, err := os.ReadFile(fsimConfig.PayloadFile)
+				data, err := readPayloadFile(fsimConfig.PayloadFile)
 				if err != nil {
 					log.Fatalf("error reading payload file %q: %v", fsimConfig.PayloadFile, err)
 				}
@@ -1768,7 +1768,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 
 					switch parsed.Mode {
 					case bmoModeInline:
-						data, err := os.ReadFile(parsed.FilePath)
+						data, err := readPayloadFile(parsed.FilePath)
 						if err != nil {
 							log.Fatalf("error reading BMO file %q: %v", parsed.FilePath, err)
 						}
