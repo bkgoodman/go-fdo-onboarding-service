@@ -151,6 +151,17 @@ func prefetchArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, arts []R
 		if !cached {
 			startArtifactDownload(cfg, cacheDir, a, path)
 			pending = append(pending, a.Name)
+			continue
+		}
+		// nbd: once cached, ask the NBD sidecar for the export; pending until its descriptor exists.
+		if a.FSIM == "nbd" {
+			dir := filepath.Dir(path)
+			if d, err := os.ReadFile(filepath.Join(dir, "nbd.json")); err != nil || len(d) == 0 {
+				if err := os.WriteFile(filepath.Join(dir, "nbd.request"), []byte(filepath.Base(path)), 0o644); err != nil {
+					return nil, fmt.Errorf("artifact %q: nbd request: %w", a.Name, err)
+				}
+				pending = append(pending, a.Name+" (nbd export)")
+			}
 		}
 	}
 	return pending, nil
