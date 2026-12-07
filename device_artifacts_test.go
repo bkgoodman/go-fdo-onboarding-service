@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -137,5 +138,38 @@ func TestArtifacts_NotReadyDoesNotBlock(t *testing.T) {
 	err := applyRemoteArtifacts(DeviceConfigProviderConfig{}, t.TempDir(), &FSIMConfig{}, []RemoteArtifact{a})
 	if !errors.Is(err, errArtifactsNotReady) || time.Since(start) > time.Second {
 		t.Fatalf("expected immediate not-ready, got %v after %v", err, time.Since(start))
+	}
+}
+
+// nbd artifacts are downloaded like payloads, then held back until the NBD sidecar has written
+// the descriptor, which is sent instead of the file.
+func TestApplyRemoteArtifactsNBD(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("iso-bytes")) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	a := RemoteArtifact{FSIM: "nbd", MIME: "application/x-iso9660-image", Name: "s.iso", URL: srv.URL, CacheKey: "catalog:nbd1"}
+	var err error
+	for i := 0; i < 200; i++ { // wait for the background download
+		err = applyRemoteArtifacts(DeviceConfigProviderConfig{}, dir, &FSIMConfig{}, []RemoteArtifact{a})
+		if err != nil && strings.Contains(err.Error(), "nbd export") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err == nil || !errors.Is(err, errArtifactsNotReady) || !strings.Contains(err.Error(), "nbd export") {
+		t.Fatalf("want not ready (nbd export), got %v", err)
+	}
+	path, _, _ := artifactPath(dir, a)
+	if req, _ := os.ReadFile(filepath.Join(filepath.Dir(path), "nbd.request")); string(req) != "s.iso" {
+		t.Fatalf("nbd.request = %q", req)
+	}
+	desc := []byte(`{"server":"192.0.2.1","export":"k"}`)
+	_ = os.WriteFile(filepath.Join(filepath.Dir(path), "nbd.json"), desc, 0o644)
+	fc := &FSIMConfig{}
+	if err := applyRemoteArtifacts(DeviceConfigProviderConfig{}, dir, fc, []RemoteArtifact{a}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fc.PayloadFiles) != 0 || len(fc.InlinePayloads) != 1 || fc.InlinePayloads[0].MIME != nbdMediaMIME || string(fc.InlinePayloads[0].Data) != string(desc) || fc.InlinePayloads[0].Name != "s.iso.nbd.json" {
+		t.Fatalf("descriptor not sent instead of the file: %+v", fc)
 	}
 }

@@ -160,13 +160,16 @@ func prefetchArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, arts []R
 // files. Downloads never run inside a TO2 request: if any artifact is not cached yet, its
 // download is started in the background and errArtifactsNotReady is returned (the device
 // gets none of them this time, rather than a partial set or a stalled connection).
+// nbdMediaMIME is the descriptor of media delivered over NBD (fdo-delivery-nbd.md).
+const nbdMediaMIME = "application/vnd.fdo.nbd-media+json"
+
 func applyRemoteArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, fc *FSIMConfig, arts []RemoteArtifact) error {
 	for _, a := range arts {
 		if a.MIME == "" || strings.Contains(a.MIME, ":") || a.URL == "" {
 			return fmt.Errorf("artifact %q: mime and url are required", a.Name)
 		}
-		if a.FSIM != "bmo" && a.FSIM != "payload" {
-			return fmt.Errorf("artifact %q: fsim must be bmo or payload", a.Name)
+		if a.FSIM != "bmo" && a.FSIM != "payload" && a.FSIM != "nbd" {
+			return fmt.Errorf("artifact %q: fsim must be bmo, payload or nbd", a.Name)
 		}
 	}
 	pending, err := prefetchArtifacts(cfg, cacheDir, arts)
@@ -176,8 +179,34 @@ func applyRemoteArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, fc *F
 	if len(pending) > 0 {
 		return fmt.Errorf("%w: %s", errArtifactsNotReady, strings.Join(pending, ", "))
 	}
+	// nbd (fdo-delivery-nbd.md): the NBD sidecar serves the cached file; the device gets its
+	// descriptor (<cache>/<key>/nbd.json, written by the sidecar) instead of the file.
+	var nbdPending []string
+	nbdDesc := map[string][]byte{}
+	for _, a := range arts {
+		if a.FSIM != "nbd" {
+			continue
+		}
+		path, _, _ := artifactPath(cacheDir, a)
+		dir := filepath.Dir(path)
+		if d, err := os.ReadFile(filepath.Join(dir, "nbd.json")); err == nil && len(d) > 0 {
+			nbdDesc[a.Name] = d
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, "nbd.request"), []byte(filepath.Base(path)), 0o644); err != nil {
+			return fmt.Errorf("artifact %q: nbd request: %w", a.Name, err)
+		}
+		nbdPending = append(nbdPending, a.Name+" (nbd export)")
+	}
+	if len(nbdPending) > 0 {
+		return fmt.Errorf("%w: %s", errArtifactsNotReady, strings.Join(nbdPending, ", "))
+	}
 	for _, a := range arts {
 		path, _, _ := artifactPath(cacheDir, a)
+		if a.FSIM == "nbd" {
+			fc.InlinePayloads = append(fc.InlinePayloads, InlinePayload{MIME: nbdMediaMIME, Name: safeName(a.Name) + ".nbd.json", Data: nbdDesc[a.Name]})
+			continue
+		}
 		if a.FSIM == "bmo" {
 			fc.BMOFile = ""
 			fc.BMOFiles = append(fc.BMOFiles, a.MIME+":"+path)
