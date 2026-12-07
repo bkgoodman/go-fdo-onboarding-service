@@ -324,3 +324,14 @@ This is a demonstration/stub application. For production use, you would need to:
 - [FIDO Device Onboard Protocol Specification](https://fidoalliance.org/specs/fdo/)
 - [go-fdo Library Documentation](https://github.com/bkgoodman/go-fdo)
 - [FIDO Alliance](https://fidoalliance.org/)
+
+## Credential specs (`fsim.credentials`, device config provider `credentials`)
+
+`type:id:data[:endpoint_url]`:
+
+- `password:<id>:<password>` or `password:<id>:<username>:<password>` (type 1)
+- `api_key|oauth2_client_secret|bearer_token:<id>:<secret>` (type 2)
+- `authorized_key:<id>:<base64 JSON {"public_key", "username", "role": admin|user|guest, "create_account"?, "comment"?}>`
+  (type 6: the device installs the key for the account; sent as the CBOR map AuthorizedKeyCredential)
+
+A malformed spec is logged and skipped (it no longer stops the service).

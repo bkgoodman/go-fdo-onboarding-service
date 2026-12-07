@@ -1811,50 +1811,13 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 		if slices.Contains(modules, "fdo.credentials") {
 			var provisionedCreds []fsim.ProvisionedCredential
 			for _, credSpec := range fsimConfig.Credentials {
-				parts := strings.SplitN(credSpec, ":", 4)
-				if len(parts) < 3 {
-					log.Fatalf("invalid credential specification %q: expected type:id:data[:endpoint_url] format", credSpec)
+				// Specs also come from the device config provider: a bad one is skipped, not fatal.
+				cred, err := parseCredentialSpec(credSpec)
+				if err != nil {
+					log.Printf("[fdo.credentials] skipping credential: %v", err)
+					continue
 				}
-				credType, credID, credData := parts[0], parts[1], parts[2]
-				var endpointURL string
-				if len(parts) == 4 {
-					endpointURL = parts[3]
-				}
-
-				// Convert string credential type to integer
-				var credTypeInt int
-				switch credType {
-				case "password":
-					credTypeInt = fsim.CredentialTypePassword
-				case "api_key", "oauth2_client_secret", "bearer_token":
-					credTypeInt = fsim.CredentialTypeSecret
-				default:
-					log.Fatalf("invalid credential type %q: must be one of password, api_key, oauth2_client_secret, bearer_token", credType)
-				}
-
-				// For password type, create metadata with username
-				var data []byte
-				var metadata map[string]any
-				if credType == "password" {
-					// credData format for password: "username:password"
-					userPass := strings.SplitN(credData, ":", 2)
-					if len(userPass) == 2 {
-						metadata = map[string]any{"username": userPass[0]}
-						data = []byte(userPass[1])
-					} else {
-						data = []byte(credData)
-					}
-				} else {
-					data = []byte(credData)
-				}
-
-				provisionedCreds = append(provisionedCreds, fsim.ProvisionedCredential{
-					ID:             credID,
-					Type:           credTypeInt,
-					CredentialData: data,
-					Metadata:       metadata,
-					EndpointURL:    endpointURL,
-				})
+				provisionedCreds = append(provisionedCreds, cred)
 			}
 
 			credentialsOwner := fsim.NewCredentialsOwner(provisionedCreds)
