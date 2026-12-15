@@ -28,8 +28,8 @@ func TestParseCredentialSpec(t *testing.T) {
 	if err != nil || c.Type != 6 || c.ID != "ssh-key-1" {
 		t.Fatalf("authorized_key: %+v %v", c, err)
 	}
-	var m map[string]any
-	if err := cbor.Unmarshal(c.CredentialData, &m); err != nil || m["public_key"] != key || m["username"] != "op" || m["role"] != "admin" || m["create_account"] != true || len(m) != 4 {
+	var m map[int]any
+	if err := cbor.Unmarshal(c.CredentialData, &m); err != nil || m[-1] != key || m[-2] != "op" || m[-3] != "admin" || m[-4] != true || len(m) != 4 {
 		t.Fatalf("authorized_key CBOR: %v %v", m, err)
 	}
 	for name, spec := range map[string]string{

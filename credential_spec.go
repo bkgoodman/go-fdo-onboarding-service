@@ -25,6 +25,7 @@ type authorizedKeySpec struct {
 	Role          string `json:"role"`
 	CreateAccount bool   `json:"create_account,omitempty"`
 	Comment       string `json:"comment,omitempty"`
+	AdminReauth   bool   `json:"admin_reauth,omitempty"`
 }
 
 // parseCredentialSpec turns a credential spec "type:id:data[:endpoint_url]" (config file or
@@ -32,7 +33,7 @@ type authorizedKeySpec struct {
 //
 //	password:<id>:<password> | password:<id>:<username>:<password>   (type 1)
 //	api_key|oauth2_client_secret|bearer_token:<id>:<secret>          (type 2)
-//	authorized_key:<id>:<base64 JSON {public_key, username, role, create_account?, comment?}>
+//	authorized_key:<id>:<base64 JSON {public_key, username, role, create_account?, comment?, admin_reauth?}>
 //	  (type 6; data sent as the CBOR map AuthorizedKeyCredential, role admin|user|guest)
 func parseCredentialSpec(spec string) (fsim.ProvisionedCredential, error) {
 	parts := strings.SplitN(spec, ":", 4)
@@ -72,12 +73,18 @@ func parseCredentialSpec(spec string) (fsim.ProvisionedCredential, error) {
 		if k.Username == "" || len(strings.Fields(k.PublicKey)) < 2 || strings.ContainsAny(k.PublicKey, "\r\n") {
 			return cred, fmt.Errorf("credential %q: authorized_key needs a username and one public key", credID)
 		}
-		m := map[string]any{"public_key": k.PublicKey, "username": k.Username, "role": k.Role}
+		// AuthorizedKeyCredential map keys: -1 public_key, -2 username, -3 role, -4 create_account,
+		// -5 comment, -6 admin_reauth (fdo.credentials). Devices built before 2026-12-16 parse only the
+		// first-draft text keys: deploy together with rebuilt installers/agents.
+		m := map[int]any{-1: k.PublicKey, -2: k.Username, -3: k.Role}
 		if k.CreateAccount {
-			m["create_account"] = true
+			m[-4] = true
 		}
 		if k.Comment != "" {
-			m["comment"] = k.Comment
+			m[-5] = k.Comment
+		}
+		if k.AdminReauth {
+			m[-6] = true
 		}
 		data, err := cbor.Marshal(m)
 		if err != nil {
