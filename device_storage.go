@@ -268,7 +268,7 @@ func (m *DeviceStorageManager) PrefetchArtifacts(ctx context.Context, guid proto
 	if err != nil || rc == nil {
 		return nil, err
 	}
-	return prefetchArtifacts(m.Config.DeviceConfigProvider, m.artifactCacheDir(), rc.Artifacts)
+	return prefetchArtifacts(m.Config.DeviceConfigProvider, m.artifactCacheDir(), rc.Artifacts, true)
 }
 
 // loadLocalDeviceConfig merges the file-based configuration: device → group → global.

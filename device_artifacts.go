@@ -119,8 +119,70 @@ func fetchArtifact(ctx context.Context, cfg DeviceConfigProviderConfig, cacheDir
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return "", err
 	}
+	if err := writeArtifactHash(path, hasher.Sum(nil)); err != nil {
+		log.Printf("Artifact %s: cannot record sha256: %v", a.Name, err)
+	}
 	log.Printf("Artifact cached: %s (%d bytes) -> %s", a.Name, n, path)
 	return path, nil
+}
+
+// artifactHashFile is the file next to a cached artifact that records its SHA-256 (hex), so the
+// fdo.payload / fdo.bmo owner gets the hash for payload-begin / image-begin without reading and
+// hashing a multi-GB file inside a TO2 request (that took > 60 s for a 3.9 GB ISO: gateway 504).
+func artifactHashFile(path string) string { return path + ".sha256" }
+
+func writeArtifactHash(path string, sum []byte) error {
+	return os.WriteFile(artifactHashFile(path), []byte(hex.EncodeToString(sum)+"\n"), 0o644)
+}
+
+// cachedSHA256 returns the recorded SHA-256 of a file, or nil when none is recorded or the
+// record is older than the file.
+func cachedSHA256(path string) []byte {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	hs, err := os.Stat(artifactHashFile(path))
+	if err != nil || hs.ModTime().Before(st.ModTime()) {
+		return nil
+	}
+	d, err := os.ReadFile(artifactHashFile(path))
+	if err != nil {
+		return nil
+	}
+	sum, err := hex.DecodeString(strings.TrimSpace(string(d)))
+	if err != nil || len(sum) != sha256.Size {
+		return nil
+	}
+	return sum
+}
+
+// startArtifactHash records the SHA-256 of an already cached file in the background (files
+// cached before hashes were recorded), once per path.
+func startArtifactHash(path string) {
+	key := path + "#sha256"
+	if _, busy := artifactDownloads.LoadOrStore(key, true); busy {
+		return
+	}
+	go func() {
+		defer artifactDownloads.Delete(key)
+		f, err := os.Open(path)
+		if err != nil {
+			log.Printf("Artifact hash failed: %v", err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			log.Printf("Artifact hash failed: %s: %v", path, err)
+			return
+		}
+		if err := writeArtifactHash(path, h.Sum(nil)); err != nil {
+			log.Printf("Artifact hash failed: %s: %v", path, err)
+			return
+		}
+		log.Printf("Artifact hash recorded: %s", path)
+	}()
 }
 
 // applyRemoteArtifacts downloads the provider's artifacts and adds them to cfg as inline BMO
@@ -140,8 +202,9 @@ func startArtifactDownload(cfg DeviceConfigProviderConfig, cacheDir string, a Re
 }
 
 // prefetchArtifacts starts background downloads for artifacts that are not cached and
-// returns the names still pending.
-func prefetchArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, arts []RemoteArtifact) ([]string, error) {
+// returns the names still pending. Cached files sent inline (bmo, payload) without a recorded
+// SHA-256 get it computed in the background; with waitHash they are reported pending until then.
+func prefetchArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, arts []RemoteArtifact, waitHash bool) ([]string, error) {
 	var pending []string
 	for _, a := range arts {
 		path, cached, err := artifactPath(cacheDir, a)
@@ -152,6 +215,12 @@ func prefetchArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, arts []R
 			startArtifactDownload(cfg, cacheDir, a, path)
 			pending = append(pending, a.Name)
 			continue
+		}
+		if a.FSIM != "nbd" && cachedSHA256(path) == nil {
+			startArtifactHash(path)
+			if waitHash {
+				pending = append(pending, a.Name+" (sha256)")
+			}
 		}
 		// nbd: once cached, ask the NBD sidecar for the export; pending until its descriptor exists.
 		if a.FSIM == "nbd" {
@@ -183,7 +252,8 @@ func applyRemoteArtifacts(cfg DeviceConfigProviderConfig, cacheDir string, fc *F
 			return fmt.Errorf("artifact %q: fsim must be bmo, payload or nbd", a.Name)
 		}
 	}
-	pending, err := prefetchArtifacts(cfg, cacheDir, arts)
+	// A TO2 request does not wait for a missing hash: the owner then hashes the file itself.
+	pending, err := prefetchArtifacts(cfg, cacheDir, arts, false)
 	if err != nil {
 		return err
 	}

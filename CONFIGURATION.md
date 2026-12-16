@@ -520,7 +520,10 @@ Response (all fields optional; HTTP 404 = nothing for this device):
 `"fsim":"payload"` (e.g. the installer ISO). Artifacts are never downloaded inside a TO2 request: an artifact that is not cached yet is
 downloaded in the background and the device onboards without the artifacts that time. The
 provider can warm the cache ahead of time with `POST /api/v1/device-config/<guid>/prefetch`
-(same bearer token), which returns `{"pending": [...]}`. Device diagnostic logs (`fdo.payload` `*-log`) are POSTed to
+(same bearer token), which returns `{"pending": [...]}`. Each cached file's SHA-256 is recorded next to it
+(`<file>.sha256`) and sent as the `payload-begin` / `image-begin` hash, so a TO2 request never reads and hashes a
+whole multi-GB file; files cached without a record get it computed in the background (prefetch lists them as
+`<name> (sha256)` until done; a TO2 request in the meantime falls back to hashing in-request). Device diagnostic logs (`fdo.payload` `*-log`) are POSTed to
 `<url>/<guid>/log` as JSON (`payload_name`, `source`, `outcome`, `data` base64, ...).
 
 `bmo_*` replace the file-based BMO settings for that device; only URL (`type:url:URL`) and

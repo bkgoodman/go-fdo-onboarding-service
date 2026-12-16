@@ -1719,6 +1719,9 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 						log.Fatalf("error reading payload file %q: %v", filePath, err)
 					}
 					payloadOwner.AddPayloadWithAck(mimeType, filepath.Base(filePath), data, nil)
+					if sum := cachedSHA256(filePath); sum != nil {
+						payloadOwner.SetLastExpectedHash("sha256", sum)
+					}
 					log.Printf("Payload: Added payload with RequireAck: type=%s, file=%s", mimeType, filePath)
 				}
 			} else if fsimConfig.PayloadFile != "" {
@@ -1773,6 +1776,9 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 							log.Fatalf("error reading BMO file %q: %v", parsed.FilePath, err)
 						}
 						bmoOwner.AddImageWithAck(parsed.ImageType, filepath.Base(parsed.FilePath), data, nil)
+						if sum := cachedSHA256(parsed.FilePath); sum != nil {
+							bmoOwner.SetLastExpectedHash("sha256", sum)
+						}
 						log.Printf("BMO: Added inline image with RequireAck: type=%s, file=%s", parsed.ImageType, parsed.FilePath)
 
 					case bmoModeURL:

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -171,5 +172,69 @@ func TestApplyRemoteArtifactsNBD(t *testing.T) {
 	}
 	if len(fc.PayloadFiles) != 0 || len(fc.InlinePayloads) != 1 || fc.InlinePayloads[0].MIME != nbdMediaMIME || string(fc.InlinePayloads[0].Data) != string(desc) || fc.InlinePayloads[0].Name != "s.iso.nbd.json" {
 		t.Fatalf("descriptor not sent instead of the file: %+v", fc)
+	}
+}
+
+// The SHA-256 of a downloaded artifact is recorded next to it, so a TO2 request never has to
+// hash the whole file for payload-begin / image-begin.
+func TestArtifacts_DownloadRecordsSHA256(t *testing.T) {
+	content := []byte("iso-bytes-to-hash")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(content) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	a := RemoteArtifact{FSIM: "payload", MIME: "application/x-iso9660-image", Name: "h.iso", URL: srv.URL, CacheKey: "catalog:hash1"}
+	fc := &FSIMConfig{}
+	if err := applyWait(t, DeviceConfigProviderConfig{}, dir, fc, []RemoteArtifact{a}); err != nil {
+		t.Fatal(err)
+	}
+	path, _, _ := artifactPath(dir, a)
+	want := sha256.Sum256(content)
+	if got := cachedSHA256(path); !bytes.Equal(got, want[:]) {
+		t.Fatalf("recorded sha256 = %x, want %x", got, want)
+	}
+}
+
+// A file cached before hashes were recorded: prefetch (waitHash) reports it pending until the
+// background hash is written; a TO2 request (applyRemoteArtifacts) does not wait for it. A record
+// older than the file is ignored.
+func TestArtifacts_HashForExistingCacheEntry(t *testing.T) {
+	content := []byte("cached-before-hashes")
+	dir := t.TempDir()
+	a := RemoteArtifact{FSIM: "bmo", MIME: "application/efi", Name: "u.efi", URL: "http://unused.invalid/", CacheKey: "catalog:old"}
+	path, _, _ := artifactPath(dir, a)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fc := &FSIMConfig{}
+	if err := applyRemoteArtifacts(DeviceConfigProviderConfig{}, dir, fc, []RemoteArtifact{a}); err != nil || len(fc.BMOFiles) != 1 {
+		t.Fatalf("TO2 path must not wait for the hash: err=%v files=%v", err, fc.BMOFiles)
+	}
+	var pending []string
+	for i := 0; i < 200; i++ {
+		var err error
+		if pending, err = prefetchArtifacts(DeviceConfigProviderConfig{}, dir, []RemoteArtifact{a}, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) == 0 {
+			break
+		}
+		if !strings.Contains(pending[0], "(sha256)") {
+			t.Fatalf("unexpected pending %v", pending)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	want := sha256.Sum256(content)
+	if len(pending) != 0 || !bytes.Equal(cachedSHA256(path), want[:]) {
+		t.Fatalf("hash not recorded: pending=%v sum=%x", pending, cachedSHA256(path))
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(artifactHashFile(path), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if cachedSHA256(path) != nil {
+		t.Fatal("a hash record older than the file must be ignored")
 	}
 }
