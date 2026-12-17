@@ -127,7 +127,7 @@
 - ✅ Trusted manufacturer keys: sqlite `voucher_trusted_keys`, CLI `-add/-list/-delete-trusted-key` (PEM or did:key), `require_trusted_manufacturer` (voucher ManufacturerKey) and `require_trusted_supplier` (FDOKeyAuth caller key; Hello 404)
 - ✅ `did.base_url`: did:web host without default port + https service URLs behind a TLS proxy (was `did:web:host%3A443` + `http://host:443/...`)
 - ✅ go-fdo transfer (library, 22f7f75): receiver accepts PEM (spec) and CBOR, `*PushError` from Save sets the status; sender sends PEM
-- [ ] Admin API for the RP page (identity + trusted key CRUD), then gencompute-rp Administration -> FDO Voucher Exchange
+- [x] Admin API (`admin_api.token`; identity incl. did:key via go-fdo `did.FormatDIDKey`, trusted key CRUD) for gencompute-rp Administration -> FDO Voucher Exchange
 - [x] Submodule -> go-fdo 22f7f75 (transfer PEM change; includes d644cb8 payload-status)
 
 ## Medium Priority

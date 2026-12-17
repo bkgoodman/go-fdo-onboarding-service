@@ -24,6 +24,25 @@ import (
 //
 // Returns the owner crypto.Signer for use as the PullAuth holder signing key.
 func setupDID(ctx context.Context, cfg *Config, mux *http.ServeMux, state *sqlite.DB) (crypto.Signer, error) {
+	id, err := buildDIDIdentity(ctx, cfg, mux, state)
+	if err != nil {
+		return nil, err
+	}
+	return id.Signer, nil
+}
+
+// DIDIdentity is this service's published identity: owner key, DIDs and service URLs.
+type DIDIdentity struct {
+	Signer       crypto.Signer
+	DIDWeb       string // did:web URI
+	DocumentURL  string // where did:web resolves (https://<host>/.well-known/did.json)
+	DIDKey       string // did:key of the owner key ("" for RSA keys)
+	RecipientURL string // Voucher Transfer push service root ("" if the receiver is off)
+	HolderURL    string // pull service root ("" if off)
+}
+
+// buildDIDIdentity is setupDID returning the whole identity.
+func buildDIDIdentity(ctx context.Context, cfg *Config, mux *http.ServeMux, state *sqlite.DB) (*DIDIdentity, error) {
 	// Determine host for did:web URI
 	host := cfg.DID.Host
 	scheme := "http"
@@ -100,14 +119,23 @@ func setupDID(ctx context.Context, cfg *Config, mux *http.ServeMux, state *sqlit
 		handler.RegisterHandlers(mux, cfg.DID.Path)
 	}
 
+	docURL, err := did.WebDIDToURL(didURI)
+	if err != nil {
+		return nil, fmt.Errorf("DID setup: %w", err)
+	}
+	didKey, _ := did.FormatDIDKey(ownerKey.Public()) // empty for RSA owner keys
+	identity := &DIDIdentity{Signer: ownerKey, DIDWeb: didURI, DocumentURL: docURL, DIDKey: didKey,
+		RecipientURL: voucherRecipientURL, HolderURL: voucherHolderURL}
+
 	slog.Info("DID identity configured",
 		"did_uri", didURI,
 		"serving", cfg.DID.ServeDocument,
 		"voucher_recipient_url", voucherRecipientURL,
 		"voucher_holder_url", voucherHolderURL,
-		"key_type", cfg.DID.KeyType)
+		"key_type", cfg.DID.KeyType,
+		"did_key", didKey)
 
-	return ownerKey, nil
+	return identity, nil
 }
 
 // parseDIDKeyType maps config key type strings to protocol.KeyType values.

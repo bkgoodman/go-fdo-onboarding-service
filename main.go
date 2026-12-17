@@ -1006,13 +1006,17 @@ func startServer(ctx context.Context, state *sqlite.DB, deviceStorage *DeviceSto
 	// Set up DID document serving — must happen before voucher receiver and pull service
 	// because FDOKeyAuth for both push and pull requires the owner signing key.
 	var didSigner crypto.Signer
+	var didIdentity *DIDIdentity
 	if config.DID.ServeDocument || config.PullService.Enabled || config.VoucherReceiver.Enabled {
 		var didErr error
-		didSigner, didErr = setupDID(ctx, config, mux, state)
+		didIdentity, didErr = buildDIDIdentity(ctx, config, mux, state)
 		if didErr != nil {
 			slog.Warn("DID setup failed (FDOKeyAuth will not be available for push/pull)", "error", didErr)
+		} else {
+			didSigner = didIdentity.Signer
 		}
 	}
+	setupAdminAPI(config, mux, state, didIdentity)
 
 	// Add voucher receiver endpoint if enabled (FDOKeyAuth primary + Bearer fallback)
 	if config.VoucherReceiver.Enabled {

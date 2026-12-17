@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: (C) 2026 Dell Technologies
+// SPDX-License-Identifier: Apache 2.0
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/fido-device-onboard/go-fdo/did"
+	"github.com/fido-device-onboard/go-fdo/protocol"
+	"github.com/fido-device-onboard/go-fdo/sqlite"
+)
+
+func TestAdminAPI(t *testing.T) {
+	ctx := context.Background()
+	state, err := sqlite.Open(filepath.Join(t.TempDir(), "fdo.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	owner, mfg := newTestKey(t), newTestKey(t)
+	if err := state.AddOwnerKey(protocol.Secp384r1KeyType, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitTrustedKeysTable(state.DB()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	cfg.DID = DIDConfig{BaseURL: "https://192.168.200.29", ServeDocument: true, KeyType: "ec384"}
+	cfg.VoucherReceiver = VoucherReceiverConfig{Enabled: true, Endpoint: "/fdo/v1/vouchers", RequireTrustedManufacturer: true}
+	cfg.AdminAPI.Token = "admin-secret"
+	mux := http.NewServeMux()
+	id, err := buildDIDIdentity(ctx, cfg, mux, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupAdminAPI(cfg, mux, state, id)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	do := func(method, path, token, body string) (*http.Response, map[string]any) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body)) //nolint:noctx
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var m map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		return resp, m
+	}
+
+	// Negative: no token / wrong token.
+	for _, tok := range []string{"", "wrong"} {
+		if resp, _ := do("GET", "/api/v1/admin/voucher-exchange", tok, ""); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("token %q: want 401, got %d", tok, resp.StatusCode)
+		}
+	}
+
+	resp, info := do("GET", "/api/v1/admin/voucher-exchange", "admin-secret", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("identity: %d", resp.StatusCode)
+	}
+	for k, want := range map[string]any{
+		"did_web":                      "did:web:192.168.200.29",
+		"did_web_document_url":         "https://192.168.200.29/.well-known/did.json",
+		"push_url":                     "https://192.168.200.29/fdo/v1/vouchers",
+		"auth_hello_url":               "https://192.168.200.29/fdo/v1/vouchers/auth/hello",
+		"owner_key_fingerprint":        fp(t, &owner.PublicKey),
+		"require_trusted_manufacturer": true,
+	} {
+		if info[k] != want {
+			t.Errorf("%s = %v, want %v", k, info[k], want)
+		}
+	}
+	pub, err := did.ParseDIDKey(info["did_key"].(string))
+	if err != nil || !owner.PublicKey.Equal(pub) {
+		t.Errorf("did_key does not decode to the owner key: %v", err)
+	}
+	if !strings.Contains(info["owner_key_pem"].(string), "BEGIN PUBLIC KEY") {
+		t.Error("owner_key_pem missing")
+	}
+
+	// Trusted keys: add (did:key form), list, delete.
+	mfgDID, _ := did.FormatDIDKey(&mfg.PublicKey)
+	body, _ := json.Marshal(map[string]string{"name": "Acme", "public_key": mfgDID})
+	if resp, k := do("POST", "/api/v1/admin/trusted-keys", "admin-secret", string(body)); resp.StatusCode != http.StatusCreated || k["fingerprint"] != fp(t, &mfg.PublicKey) {
+		t.Fatalf("add: %d %v", resp.StatusCode, k)
+	}
+	if resp, _ := do("POST", "/api/v1/admin/trusted-keys", "admin-secret", `{"name":"x","public_key":"junk"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad key: want 400, got %d", resp.StatusCode)
+	}
+	if resp, _ := do("POST", "/api/v1/admin/trusted-keys", "", string(body)); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("add without token: want 401, got %d", resp.StatusCode)
+	}
+	_, list := do("GET", "/api/v1/admin/trusted-keys", "admin-secret", "")
+	if keys, _ := list["keys"].([]any); len(keys) != 1 {
+		t.Fatalf("list: %v", list)
+	}
+	if resp, _ := do("DELETE", "/api/v1/admin/trusted-keys/"+fp(t, &mfg.PublicKey), "admin-secret", ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+	if resp, _ := do("DELETE", "/api/v1/admin/trusted-keys/"+fp(t, &mfg.PublicKey), "admin-secret", ""); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("second delete: want 404, got %d", resp.StatusCode)
+	}
+
+	// Disabled without a token.
+	mux2 := http.NewServeMux()
+	setupAdminAPI(&Config{}, mux2, state, id)
+	rec := httptest.NewRecorder()
+	mux2.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/admin/voucher-exchange", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("API without token config should not exist, got %d", rec.Code)
+	}
+}

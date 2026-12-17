@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: (C) 2026 Dell Technologies
+// SPDX-License-Identifier: Apache 2.0
+
+package main
+
+import (
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/fido-device-onboard/go-fdo/did"
+	"github.com/fido-device-onboard/go-fdo/sqlite"
+)
+
+// AdminAPIConfig enables the voucher exchange admin API (identity + trusted
+// manufacturer keys) for a management UI. Bearer token; keep it cluster-internal
+// (do not route /api/v1/admin/ from the public gateway).
+type AdminAPIConfig struct {
+	Token string `yaml:"token"` // empty = API disabled
+}
+
+// VoucherExchangeInfo is what a manufacturer needs to send us vouchers, plus the receiver's policy.
+type VoucherExchangeInfo struct {
+	DIDWeb              string `json:"did_web,omitempty"`
+	DIDWebDocumentURL   string `json:"did_web_document_url,omitempty"`
+	DIDKey              string `json:"did_key,omitempty"`
+	PushURL             string `json:"push_url,omitempty"`
+	AuthHelloURL        string `json:"auth_hello_url,omitempty"`
+	AuthProveURL        string `json:"auth_prove_url,omitempty"`
+	OwnerKeyPEM         string `json:"owner_key_pem,omitempty"`
+	OwnerKeyFingerprint string `json:"owner_key_fingerprint,omitempty"` // hex SHA-256 FDO fingerprint
+	OwnerKeyType        string `json:"owner_key_type,omitempty"`
+	ReceiverEnabled     bool   `json:"receiver_enabled"`
+	AuthMethod          string `json:"auth_method,omitempty"`
+	RequireAuth         bool   `json:"require_auth"`
+	ValidateOwnership   bool   `json:"validate_ownership"`
+	RequireTrustedMfg   bool   `json:"require_trusted_manufacturer"`
+	RequireTrustedSup   bool   `json:"require_trusted_supplier"`
+	Forwarding          bool   `json:"forwarding"`
+	FDO11Only           bool   `json:"fdo11_only"`
+	TrustedKeyCount     int    `json:"trusted_key_count"`
+}
+
+// setupAdminAPI registers the admin endpoints:
+//
+//	GET    /api/v1/admin/voucher-exchange            identity, URLs and receiver policy
+//	GET    /api/v1/admin/trusted-keys                list trusted manufacturer keys
+//	POST   /api/v1/admin/trusted-keys                {"name": "...", "public_key": "<PEM or did:key>"}
+//	DELETE /api/v1/admin/trusted-keys/{fingerprint}
+func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity) {
+	if cfg.AdminAPI.Token == "" {
+		return
+	}
+	store := NewTrustedKeyStore(state.DB())
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(cfg.AdminAPI.Token)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
+			h(w, r)
+		}
+	}
+
+	mux.HandleFunc("GET /api/v1/admin/voucher-exchange", auth(func(w http.ResponseWriter, r *http.Request) {
+		info := VoucherExchangeInfo{
+			ReceiverEnabled:   cfg.VoucherReceiver.Enabled,
+			AuthMethod:        cfg.VoucherReceiver.AuthMethod,
+			RequireAuth:       cfg.VoucherReceiver.RequireAuth,
+			ValidateOwnership: cfg.VoucherReceiver.ValidateOwnership,
+			RequireTrustedMfg: cfg.VoucherReceiver.RequireTrustedManufacturer,
+			RequireTrustedSup: cfg.VoucherReceiver.RequireTrustedSupplier,
+			Forwarding:        cfg.VoucherReceiver.Forward.URL != "",
+			FDO11Only:         cfg.VoucherReceiver.Forward.FDO11Only,
+			OwnerKeyType:      cfg.DID.KeyType,
+		}
+		if info.AuthMethod == "" {
+			info.AuthMethod = "both"
+		}
+		if id != nil {
+			info.DIDWeb, info.DIDWebDocumentURL, info.DIDKey = id.DIDWeb, id.DocumentURL, id.DIDKey
+			if id.RecipientURL != "" {
+				info.PushURL = id.RecipientURL
+				info.AuthHelloURL = id.RecipientURL + "/auth/hello"
+				info.AuthProveURL = id.RecipientURL + "/auth/prove"
+			}
+			if pemBytes, err := did.ExportPublicKeyPEM(id.Signer.Public()); err == nil {
+				info.OwnerKeyPEM = string(pemBytes)
+			}
+			if fp, err := did.FingerprintFDO(id.Signer.Public()); err == nil {
+				info.OwnerKeyFingerprint = hex.EncodeToString(fp)
+			}
+		}
+		if keys, err := store.List(r.Context()); err == nil {
+			info.TrustedKeyCount = len(keys)
+		}
+		writeJSON(w, http.StatusOK, info)
+	}))
+
+	mux.HandleFunc("GET /api/v1/admin/trusted-keys", auth(func(w http.ResponseWriter, r *http.Request) {
+		keys, err := store.List(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if keys == nil {
+			keys = []TrustedKey{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+	}))
+
+	mux.HandleFunc("POST /api/v1/admin/trusted-keys", auth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name      string `json:"name"`
+			PublicKey string `json:"public_key"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		k, err := store.Add(r.Context(), req.Name, req.PublicKey)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		slog.Info("admin: trusted key added", "fingerprint", k.Fingerprint, "name", k.Name)
+		writeJSON(w, http.StatusCreated, k)
+	}))
+
+	mux.HandleFunc("DELETE /api/v1/admin/trusted-keys/{fingerprint}", auth(func(w http.ResponseWriter, r *http.Request) {
+		ok, err := store.Delete(r.Context(), r.PathValue("fingerprint"))
+		switch {
+		case err != nil:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		case !ok:
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such trusted key"})
+		default:
+			slog.Info("admin: trusted key deleted", "fingerprint", r.PathValue("fingerprint"))
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	slog.Info("Admin API enabled", "prefix", "/api/v1/admin/")
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
