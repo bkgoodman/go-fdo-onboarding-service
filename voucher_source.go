@@ -119,7 +119,7 @@ func getWithAuth(ctx context.Context, url, user, pass string) ([]byte, int, erro
 	if resp.StatusCode == http.StatusUnauthorized && user != "" {
 		chal := resp.Header.Get("WWW-Authenticate")
 		_ = resp.Body.Close()
-		auth := basicOrDigest(chal, user, pass, url)
+		auth := basicOrDigest(chal, user, pass, http.MethodGet, url)
 		if resp, err = do(auth); err != nil {
 			return nil, 0, err
 		}
@@ -130,9 +130,9 @@ func getWithAuth(ctx context.Context, url, user, pass string) ([]byte, int, erro
 }
 
 // basicOrDigest builds an Authorization header for a Basic or Digest (RFC 2617, MD5, qop=auth) challenge.
-func basicOrDigest(chal, user, pass, rawURL string) string {
+func basicOrDigest(chal, user, pass, method, rawURL string) string {
 	if !strings.HasPrefix(strings.ToLower(chal), "digest ") {
-		req, _ := http.NewRequest(http.MethodGet, rawURL, nil)
+		req, _ := http.NewRequest(method, rawURL, nil)
 		req.SetBasicAuth(user, pass)
 		return req.Header.Get("Authorization")
 	}
@@ -154,7 +154,7 @@ func basicOrDigest(chal, user, pass, rawURL string) string {
 	_, _ = rand.Read(cb)
 	cnonce := hex.EncodeToString(cb)
 	ha1 := md(user + ":" + p["realm"] + ":" + pass)
-	ha2 := md("GET:" + uri)
+	ha2 := md(method + ":" + uri)
 	resp := md(ha1 + ":" + p["nonce"] + ":00000001:" + cnonce + ":auth:" + ha2)
 	h := fmt.Sprintf(`Digest username="%s", realm="%s", nonce="%s", uri="%s", qop=auth, nc=00000001, cnonce="%s", response="%s"`,
 		user, p["realm"], p["nonce"], uri, cnonce, resp)

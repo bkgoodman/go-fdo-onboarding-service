@@ -41,6 +41,8 @@ func setupVoucherReceiver(
 	// FDOKeyAuth token store for push sessions
 	pushTokenStore := newPushTokenStore(cfg.VoucherReceiver.SessionTTL)
 
+	trusted := NewTrustedKeyStore(state.DB())
+
 	// Set up FDOKeyAuth server for push endpoint
 	authMethod := strings.ToLower(cfg.VoucherReceiver.AuthMethod)
 	if authMethod == "" {
@@ -59,8 +61,28 @@ func setupVoucherReceiver(
 					cfg.VoucherReceiver.MaxSessions,
 				),
 				IssueToken: func(callerKey protocol.PublicKey) (string, time.Time, error) {
+					if cfg.VoucherReceiver.RequireTrustedSupplier {
+						k, err := trusted.LookupProtocolKey(context.Background(), callerKey)
+						if err != nil || k == nil {
+							return "", time.Time{}, fmt.Errorf("caller key is not a trusted supplier")
+						}
+					}
 					return pushTokenStore.issue(callerKey)
 				},
+			}
+			if cfg.VoucherReceiver.RequireTrustedSupplier {
+				// Hello answers 404 for keys that are not trusted suppliers.
+				authServer.RevealVoucherExistence = true
+				authServer.LookupKey = func(callerKey protocol.PublicKey) (int, error) {
+					k, err := trusted.LookupProtocolKey(context.Background(), callerKey)
+					if err != nil {
+						return 0, err
+					}
+					if k == nil {
+						return -1, nil
+					}
+					return 0, nil
+				}
 			}
 			authServer.RegisterHandlers(mux, cfg.VoucherReceiver.Endpoint)
 			slog.Info("voucher receiver: FDOKeyAuth endpoints registered",
@@ -73,7 +95,22 @@ func setupVoucherReceiver(
 	authenticator := buildPushAuthenticator(cfg, tokenManager, pushTokenStore)
 
 	// Build the library push receiver
-	pushStore := NewPullVoucherStore(deviceStorage.VoucherDir)
+	pushStore := &receiverStore{
+		PullVoucherStore: NewPullVoucherStore(deviceStorage.VoucherDir),
+		cfg:              cfg.VoucherReceiver,
+		trusted:          trusted,
+		ownerFPs: ownerKeyFingerprints(context.Background(), func(ctx context.Context, t protocol.KeyType, bits int) (crypto.Signer, error) {
+			k, _, err := state.OwnerKey(ctx, t, bits)
+			return k, err
+		}),
+	}
+	forwarding := cfg.VoucherReceiver.Forward.URL != ""
+	if forwarding {
+		pushStore.forwarder = newVoucherForwarder(cfg.VoucherReceiver.Forward)
+	}
+	if cfg.VoucherReceiver.ValidateOwnership && len(pushStore.ownerFPs) == 0 {
+		slog.Warn("voucher receiver: validate_ownership is set but no owner keys were found; every voucher will be rejected")
+	}
 	receiver := &transfer.HTTPPushReceiver{
 		Store:        pushStore,
 		Authenticate: authenticator,
@@ -87,8 +124,9 @@ func setupVoucherReceiver(
 				slog.Error("voucher receiver: failed to log audit entry", "guid", data.GUID, "error", err)
 			}
 
-			// Submit to TO0 dispatcher for RV registration
-			if dispatcher != nil && !cfg.TO0.Bypass && data.Voucher != nil {
+			// Submit to TO0 dispatcher for RV registration (a forwarded voucher
+			// belongs to the receiving store, which does its own TO0)
+			if !forwarding && dispatcher != nil && !cfg.TO0.Bypass && data.Voucher != nil {
 				dispatcher.SubmitVoucher(ctx, data.Voucher)
 			}
 		},
@@ -100,6 +138,10 @@ func setupVoucherReceiver(
 		"endpoint", cfg.VoucherReceiver.Endpoint,
 		"auth_method", authMethod,
 		"validate_ownership", cfg.VoucherReceiver.ValidateOwnership,
+		"owner_keys", len(pushStore.ownerFPs),
+		"require_trusted_manufacturer", cfg.VoucherReceiver.RequireTrustedManufacturer,
+		"require_trusted_supplier", cfg.VoucherReceiver.RequireTrustedSupplier,
+		"forward", cfg.VoucherReceiver.Forward.URL,
 		"require_auth", cfg.VoucherReceiver.RequireAuth)
 }
 

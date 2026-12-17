@@ -1,0 +1,275 @@
+// SPDX-FileCopyrightText: (C) 2026 Dell Technologies
+// SPDX-License-Identifier: Apache 2.0
+
+package main
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	fdo "github.com/fido-device-onboard/go-fdo"
+	"github.com/fido-device-onboard/go-fdo/cbor"
+	"github.com/fido-device-onboard/go-fdo/did"
+	"github.com/fido-device-onboard/go-fdo/protocol"
+	"github.com/fido-device-onboard/go-fdo/sqlite"
+	"github.com/fido-device-onboard/go-fdo/transfer"
+)
+
+func testSelfSignedCert(k *ecdsa.PrivateKey) (*x509.Certificate, error) {
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "device"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(der)
+}
+
+func newTestKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// testSignedVoucher builds a voucher made by mfg and extended to owner.
+func testSignedVoucher(t *testing.T, mfg *ecdsa.PrivateKey, owner crypto.PublicKey) *transfer.VoucherData {
+	t.Helper()
+	mfgPub, err := protocol.NewPublicKey(protocol.Secp384r1KeyType, &mfg.PublicKey, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var guid protocol.GUID
+	_, _ = rand.Read(guid[:])
+	devKey := newTestKey(t)
+	ov := &fdo.Voucher{
+		Version: 101,
+		Header: *cbor.NewBstr(fdo.VoucherHeader{
+			Version: 101, GUID: guid, DeviceInfo: "test-device", ManufacturerKey: *mfgPub,
+			CertChainHash: &protocol.Hash{Algorithm: protocol.Sha384Hash, Value: make([]byte, 48)},
+		}),
+		Hmac: protocol.Hmac{Algorithm: protocol.HmacSha384Hash, Value: make([]byte, 48)},
+	}
+	devCert, err := testSelfSignedCert(devKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := []*cbor.X509Certificate{(*cbor.X509Certificate)(devCert)}
+	ov.CertChain = &chain
+	ext, err := fdo.ExtendVoucher(ov, mfg, owner.(*ecdsa.PublicKey), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := cbor.Marshal(ext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &transfer.VoucherData{VoucherInfo: transfer.VoucherInfo{GUID: hex.EncodeToString(guid[:])}, Voucher: ext, Raw: raw}
+}
+
+func testDB(t *testing.T) *sql.DB {
+	t.Helper()
+	state, err := sqlite.Open(filepath.Join(t.TempDir(), "t.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.Close() })
+	db := state.DB()
+	if err := InitTrustedKeysTable(db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func fp(t *testing.T, pub crypto.PublicKey) string {
+	t.Helper()
+	b, err := did.FingerprintFDO(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func wantStatus(t *testing.T, err error, status int) {
+	t.Helper()
+	var pe *transfer.PushError
+	if !errors.As(err, &pe) || pe.StatusCode != status {
+		t.Fatalf("want PushError %d, got %v", status, err)
+	}
+}
+
+func pemOf(t *testing.T, pub crypto.PublicKey) string {
+	t.Helper()
+	b, err := did.ExportPublicKeyPEM(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestTrustedKeyStore(t *testing.T) {
+	ctx := context.Background()
+	s := NewTrustedKeyStore(testDB(t))
+	k := newTestKey(t)
+	added, err := s.Add(ctx, "Acme", pemOf(t, &k.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.Fingerprint != fp(t, &k.PublicKey) {
+		t.Fatalf("fingerprint mismatch")
+	}
+	if _, err := s.Add(ctx, "Acme renamed", pemOf(t, &k.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(ctx, "bad", "not a key"); err == nil {
+		t.Fatal("expected error for a bad key")
+	}
+	if _, err := s.Add(ctx, " ", pemOf(t, &k.PublicKey)); err == nil {
+		t.Fatal("expected error for an empty name")
+	}
+	list, _ := s.List(ctx)
+	if len(list) != 1 || list[0].Name != "Acme renamed" {
+		t.Fatalf("list: %+v", list)
+	}
+	// The same key in a voucher's FDO encoding (X5Chain/X509/COSE) matches.
+	pk, _ := protocol.NewPublicKey(protocol.Secp384r1KeyType, &k.PublicKey, true)
+	if got, _ := s.LookupProtocolKey(ctx, *pk); got == nil {
+		t.Fatal("COSE-encoded key not found")
+	}
+	if ok, _ := s.Delete(ctx, strings.ToUpper(added.Fingerprint)); !ok {
+		t.Fatal("delete failed")
+	}
+	if ok, _ := s.Delete(ctx, added.Fingerprint); ok {
+		t.Fatal("second delete should report not found")
+	}
+}
+
+func TestReceiverStore_Checks(t *testing.T) {
+	ctx := context.Background()
+	mfg, other, owner := newTestKey(t), newTestKey(t), newTestKey(t)
+	trusted := NewTrustedKeyStore(testDB(t))
+	if _, err := trusted.Add(ctx, "Acme", pemOf(t, &mfg.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	s := &receiverStore{
+		PullVoucherStore: NewPullVoucherStore(t.TempDir()),
+		cfg:              VoucherReceiverConfig{ValidateOwnership: true, RequireTrustedManufacturer: true},
+		ownerFPs:         map[string]bool{fp(t, &owner.PublicKey): true},
+		trusted:          trusted,
+	}
+
+	// Positive: trusted manufacturer, signed over to us -> stored locally.
+	if path, err := s.Save(ctx, testSignedVoucher(t, mfg, &owner.PublicKey)); err != nil || !strings.HasSuffix(path, ".fdoov") {
+		t.Fatalf("valid voucher: path %q err %v", path, err)
+	}
+	// Negative: signed over to someone else.
+	_, err := s.Save(ctx, testSignedVoucher(t, mfg, &other.PublicKey))
+	wantStatus(t, err, http.StatusForbidden)
+	// Negative: untrusted manufacturer.
+	_, err = s.Save(ctx, testSignedVoucher(t, other, &owner.PublicKey))
+	wantStatus(t, err, http.StatusForbidden)
+	// Negative: entry signed by a key that is not the manufacturer's (forged chain
+	// claiming the trusted manufacturer key in the header).
+	forged := testSignedVoucher(t, other, &owner.PublicKey)
+	mfgPub, _ := protocol.NewPublicKey(protocol.Secp384r1KeyType, &mfg.PublicKey, false)
+	forged.Voucher.Header.Val.ManufacturerKey = *mfgPub
+	_, err = s.Save(ctx, forged)
+	wantStatus(t, err, http.StatusBadRequest)
+
+	// Checks off: anything with a valid chain is accepted.
+	s.cfg = VoucherReceiverConfig{}
+	if _, err := s.Save(ctx, testSignedVoucher(t, other, &other.PublicKey)); err != nil {
+		t.Fatalf("checks off: %v", err)
+	}
+}
+
+func TestReceiverStore_Forward(t *testing.T) {
+	ctx := context.Background()
+	mfg, owner := newTestKey(t), newTestKey(t)
+	var gotBody, gotUser, gotType string
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Digest ") {
+			w.Header().Set("WWW-Authenticate", `Digest realm="r", nonce="n", qop="auth"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if !strings.Contains(r.Header.Get("Authorization"), `username="apiUser"`) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		gotBody, gotUser, gotType = string(b), r.Header.Get("Uploading-User"), r.Header.Get("Content-Type")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("store says"))
+	}))
+	defer srv.Close()
+
+	fwd := VoucherForwardConfig{URL: srv.URL, Username: "apiUser", Password: "pw", FDO11Only: true}
+	s := &receiverStore{
+		PullVoucherStore: NewPullVoucherStore(t.TempDir()),
+		cfg:              VoucherReceiverConfig{ValidateOwnership: true, Forward: fwd},
+		ownerFPs:         map[string]bool{fp(t, &owner.PublicKey): true},
+		trusted:          NewTrustedKeyStore(testDB(t)),
+		forwarder:        newVoucherForwarder(fwd),
+	}
+	data := testSignedVoucher(t, mfg, &owner.PublicKey)
+	if _, err := s.Save(ctx, data); err != nil {
+		t.Fatalf("forward: %v", err)
+	}
+	if !strings.HasPrefix(gotBody, "-----BEGIN OWNERSHIP VOUCHER-----") || gotUser != "voucher-receiver" || gotType != "text/plain" {
+		t.Fatalf("forwarded body/headers wrong: user %q type %q body %.40q", gotUser, gotType, gotBody)
+	}
+	if v, err := fdo.ParseVoucherPEM([]byte(gotBody)); err != nil || v.Header.Val.GUID != data.Voucher.Header.Val.GUID {
+		t.Fatalf("forwarded PEM is not the voucher: %v", err)
+	}
+
+	for _, tc := range []struct{ store, want int }{
+		{http.StatusConflict, http.StatusConflict},
+		{http.StatusBadRequest, http.StatusBadRequest},
+		{http.StatusInternalServerError, http.StatusServiceUnavailable},
+	} {
+		status = tc.store
+		_, err := s.Save(ctx, testSignedVoucher(t, mfg, &owner.PublicKey))
+		wantStatus(t, err, tc.want)
+	}
+
+	// Wrong forward credentials -> 502 (our problem, not the sender's).
+	bad := fwd
+	bad.Username = "nobody"
+	s.forwarder = newVoucherForwarder(bad)
+	_, err := s.Save(ctx, testSignedVoucher(t, mfg, &owner.PublicKey))
+	wantStatus(t, err, http.StatusBadGateway)
+
+	// fdo11_only: a 2.0-format voucher is refused before forwarding.
+	s.forwarder = newVoucherForwarder(fwd)
+	v20 := testSignedVoucher(t, mfg, &owner.PublicKey)
+	v20.Voucher.Version = 200
+	_, err = s.Save(ctx, v20)
+	wantStatus(t, err, http.StatusBadRequest)
+
+	// Unreachable store -> 503.
+	down := fwd
+	down.URL = "http://127.0.0.1:1/vouchers"
+	s.forwarder = newVoucherForwarder(down)
+	_, err = s.Save(ctx, testSignedVoucher(t, mfg, &owner.PublicKey))
+	wantStatus(t, err, http.StatusServiceUnavailable)
+}

@@ -57,6 +57,7 @@ run_test "Payload" "tests/test_payload.sh"
 run_test "Setup" "tests/test_setup.sh"
 run_test "Simple" "tests/test_simple.sh"
 run_test "Voucher Management" "tests/test_voucher_management.sh"
+run_test "Voucher Forward" "tests/test_voucher_forward.sh"
 #run_test "Examples" "tests/test_examples.sh"
 
 echo ""

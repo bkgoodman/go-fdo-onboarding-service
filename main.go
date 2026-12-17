@@ -92,6 +92,11 @@ var (
 	addReceiverToken     = flag.String("add-receiver-token", "", "Add voucher receiver token: '<token> <description> <expires_hours>' and exit")
 	deleteReceiverToken  = flag.String("delete-receiver-token", "", "Delete voucher receiver token and exit")
 	cleanupExpiredTokens = flag.Bool("cleanup-expired-tokens", false, "Remove expired voucher receiver tokens and exit")
+
+	// Trusted manufacturer/supplier keys for the voucher receiver
+	listTrustedKeys  = flag.Bool("list-trusted-keys", false, "List trusted manufacturer keys (voucher receiver) and exit")
+	addTrustedKey    = flag.String("add-trusted-key", "", "Add a trusted manufacturer key: '<name>=<PEM file or did:key:...>' and exit")
+	deleteTrustedKey = flag.String("delete-trusted-key", "", "Delete a trusted manufacturer key by fingerprint and exit")
 )
 
 func main() {
@@ -115,6 +120,15 @@ func main() {
 	// Handle key management flags
 	if *generateOwnerKey || *printOwnerKey || *importOwnerKey != "" {
 		if err := handleKeyManagement(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	// Handle trusted key management flags
+	if *listTrustedKeys || *addTrustedKey != "" || *deleteTrustedKey != "" {
+		if err := handleTrustedKeyManagement(); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -352,6 +366,9 @@ func runServer(ctx context.Context) error {
 	}
 	if err := InitVoucherReceiverAuditTable(state.DB()); err != nil {
 		return fmt.Errorf("error initializing voucher receiver audit table: %w", err)
+	}
+	if err := InitTrustedKeysTable(state.DB()); err != nil {
+		return err
 	}
 
 	// Create vouchers and configs directories if they don't exist

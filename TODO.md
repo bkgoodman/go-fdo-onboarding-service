@@ -117,6 +117,19 @@
 **Files Added:**
 - ✅ `voucher_receiver_handler_test.go` — 13 unit tests
 
+### 12. ✅ COMPLETED (2026-12-18): Voucher receiver -> orchestrator voucher store, trusted manufacturers, DID base URL
+
+**Status:** ✅ code + unit + integration tests (tests/test_voucher_forward.sh); not yet deployed
+
+- ✅ `voucher_receiver.forward`: accepted vouchers POSTed as PEM text to an upstream store (Java FDO owner), Digest/Basic auth, status passed to the sender (400/409/413 as is, 401/403 -> 502, else 503); no local copy, no TO0 for forwarded vouchers; `fdo11_only`
+- ✅ `validate_ownership` is now enforced (was only logged): last owner key must be one of our owner keys (403)
+- ✅ Entry chain verified for every pushed voucher (400)
+- ✅ Trusted manufacturer keys: sqlite `voucher_trusted_keys`, CLI `-add/-list/-delete-trusted-key` (PEM or did:key), `require_trusted_manufacturer` (voucher ManufacturerKey) and `require_trusted_supplier` (FDOKeyAuth caller key; Hello 404)
+- ✅ `did.base_url`: did:web host without default port + https service URLs behind a TLS proxy (was `did:web:host%3A443` + `http://host:443/...`)
+- ✅ go-fdo transfer (library, 22f7f75): receiver accepts PEM (spec) and CBOR, `*PushError` from Save sets the status; sender sends PEM
+- [ ] Admin API for the RP page (identity + trusted key CRUD), then gencompute-rp Administration -> FDO Voucher Exchange
+- [x] Submodule -> go-fdo 22f7f75 (transfer PEM change; includes d644cb8 payload-status)
+
 ## Medium Priority
 
 ### 3. Add Error Handling and Logging
@@ -179,7 +192,7 @@
 - [x] Verified: quick-di (FDO 2.0, ec384) → voucher → this service → go-fdo-endpoint TO2 2.0: sysconfig, password credential, `pubkey_requests` (`device_info`) all OK; negative: unknown GUID refused
 - [ ] Password credential (`password:admin:...`) arrives on the device with an empty `credential_id`
 - [ ] Server log for a registered public key shows `credential_id=5 credential_type=0` (fields swapped)
-- [ ] go-fdo-quick-di writes PEM label `FDO OWNERSHIP VOUCHER`; go-fdo's parser only accepts `OWNERSHIP VOUCHER` (fix one side)
+- [ ] go-fdo-quick-di writes PEM label `FDO OWNERSHIP VOUCHER`; go-fdo's parser only accepts `OWNERSHIP VOUCHER` (fix one side) -> fixing quick-di (spec: `OWNERSHIP VOUCHER`), voucher-exchange step 3
 - [ ] tests/run_all_tests.sh and tests/test_*.sh hard-code `/home/windsurf/...`; test_e2e_integration.sh paths are now overridable (defaults: sibling repos) but go-fdo-manufacturing-station's go-fdo is too old for current clients (DI DeviceMfgInfo field count)
 - [ ] Repo tracks built binaries and DBs (fdo-onboarding-service, fdo-manufacturing-station*, fdo.db, manufacturing.db); untrack
 - [ ] shellcheck not installed on devvm

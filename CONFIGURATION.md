@@ -577,12 +577,60 @@ voucher_receiver:
 
   # Bearer token settings
   global_token: "secret-token"     # Optional static bearer token
-  validate_ownership: true         # Reject vouchers not signed to our owner key
   require_auth: true               # Require authentication (disable for testing)
+
+  # Voucher checks (each failure is 403 to the sender; a broken entry chain is 400)
+  validate_ownership: true         # Last owner key must be one of this service's owner keys
+  require_trusted_manufacturer: false  # Voucher ManufacturerKey must be a trusted key (see below)
+  require_trusted_supplier: false  # FDOKeyAuth only for trusted keys (Hello answers 404 otherwise);
+                                   # static bearer tokens are not affected
 
   # FDOKeyAuth settings
   session_ttl: "5m"                # Session token lifetime after handshake
   max_sessions: 100                # Max concurrent FDOKeyAuth sessions
+
+  # Forward accepted vouchers to another voucher store instead of voucher_dir
+  forward:
+    url: ""                        # e.g. http://fido-owner.dell-orchestrator.svc.cluster.local/api/v1/owner/vouchers
+    username: ""                   # HTTP Digest or Basic credentials
+    password: ""
+    uploading_user: "voucher-receiver"  # Uploading-User header (FDO owner audit)
+    fdo11_only: false              # Refuse non-1.1-format vouchers before forwarding (the Java FDO owner reads 1.1 only)
+    timeout: "30s"
+```
+
+### Voucher format
+
+The `voucher` form file is PEM (`-----BEGIN OWNERSHIP VOUCHER-----`, required by
+the Voucher Transfer spec) or raw CBOR. Other PEM block types (e.g. `FDO OWNERSHIP
+VOUCHER`) are rejected with 400. Every voucher's entry chain is verified (each
+entry signed by the previous owner, starting with the ManufacturerKey).
+
+### Forwarding
+
+With `forward.url` set, an accepted voucher is POSTed as PEM text
+(`Content-Type: text/plain`) to the upstream store, which then owns it (this
+service does not keep a copy or run TO0 for it; it fetches it on demand through
+`voucher_source`). The upstream answer is passed to the sender: 2xx = 200,
+400/409/413 as is, 401/403 (our credentials) = 502, other errors or no
+connection = 503. On the orchestrator the upstream is the Java FDO owner, so a
+pushed voucher goes through the normal import flow (ResourceConfig match, RP
+pre-accept callback, inventory, TO0).
+
+### Trusted Manufacturer Keys
+
+Keys are matched by their FDO fingerprint (SHA-256), so the same key matches
+whatever encoding the voucher uses (X509, X5Chain, COSE). The list is read on
+every request; changes apply without a restart.
+
+```bash
+# Add (PEM public key or certificate file, or a did:key URI)
+./fdo-onboarding-service -add-trusted-key "Acme=acme-mfg-pub.pem"
+./fdo-onboarding-service -add-trusted-key "Acme=did:key:z82Lk..."
+
+# List / delete (by fingerprint)
+./fdo-onboarding-service -list-trusted-keys
+./fdo-onboarding-service -delete-trusted-key <fingerprint>
 ```
 
 ### FDOKeyAuth Endpoints
@@ -651,7 +699,9 @@ and service endpoints.
 
 ```yaml
 did:
-  host: ""                         # Override auto-detected host
+  host: ""                         # Override the did:web host (default: from base_url, else server.ext_addr)
+  base_url: ""                     # Public base URL clients use, e.g. "https://192.168.200.29" behind a TLS
+                                   # proxy: did:web host (default port dropped) and the service URLs in the document
   path: ""                         # DID document path (default: /.well-known/did.json)
   serve_document: true             # Enable DID document serving
   key_type: "ec384"                # Key type (ec256, ec384, ec521)

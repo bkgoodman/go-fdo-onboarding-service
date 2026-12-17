@@ -124,6 +124,14 @@ go build -o fdo-onboarding-service .
 ./fdo-onboarding-service -config config.yaml -cleanup-expired-tokens
 ```
 
+### Trusted Manufacturer Keys (voucher receiver)
+
+```bash
+./fdo-onboarding-service -config config.yaml -add-trusted-key "Acme=acme-pub.pem"   # or "Acme=did:key:..."
+./fdo-onboarding-service -config config.yaml -list-trusted-keys
+./fdo-onboarding-service -config config.yaml -delete-trusted-key <fingerprint>
+```
+
 ### Server Operations
 
 ```bash
@@ -211,9 +219,11 @@ This service can receive vouchers pushed from manufacturing systems via HTTP, fo
 
 - **HTTP Endpoint**: Accepts vouchers via `POST /api/v1/vouchers`
 - **Authentication**: Supports global token and database-backed tokens with expiration
-- **Ownership Validation**: Rejects vouchers not signed to configured owner keys
+- **Voucher format**: PEM `OWNERSHIP VOUCHER` (spec) or raw CBOR; entry chain verified
+- **Ownership Validation**: Rejects (403) vouchers not signed to this service's owner keys
+- **Trusted manufacturers**: Optionally require the voucher's manufacturer key and/or the FDOKeyAuth caller key to be a trusted key (`-add-trusted-key`)
 - **Audit Logging**: Logs all received vouchers (GUID, IP, token, metadata)
-- **Storage**: Saves vouchers to existing voucher directory in PEM format
+- **Storage**: Saves vouchers to the voucher directory in PEM format, or forwards them to another voucher store (`forward.url`, e.g. the orchestrator FDO owner)
 - **Security**: 10MB size limit, duplicate detection, source IP tracking
 
 ### Configuration
@@ -227,9 +237,13 @@ voucher_receiver:
   auth_method: "both"              # fdokeyauth, bearer, both
   global_token: "secret-token"     # Optional global bearer token
   validate_ownership: true         # Reject vouchers not signed to us
+  require_trusted_manufacturer: false  # Voucher manufacturer key must be trusted
+  require_trusted_supplier: false  # FDOKeyAuth caller key must be trusted
   require_auth: true               # Require authentication
   session_ttl: "5m"               # FDOKeyAuth session TTL
   max_sessions: 100              # Max FDOKeyAuth sessions
+  forward:
+    url: ""                        # Forward accepted vouchers (PEM text POST) instead of storing them
 ```
 
 **Authentication Methods:**

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/fido-device-onboard/go-fdo/did"
 	"github.com/fido-device-onboard/go-fdo/protocol"
@@ -24,6 +26,25 @@ import (
 func setupDID(ctx context.Context, cfg *Config, mux *http.ServeMux, state *sqlite.DB) (crypto.Signer, error) {
 	// Determine host for did:web URI
 	host := cfg.DID.Host
+	scheme := "http"
+	if cfg.Server.UseTLS {
+		scheme = "https"
+	}
+	base := ""
+	if cfg.DID.BaseURL != "" {
+		u, err := url.Parse(strings.TrimRight(cfg.DID.BaseURL, "/"))
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return nil, fmt.Errorf("DID setup: invalid did.base_url %q", cfg.DID.BaseURL)
+		}
+		scheme = u.Scheme
+		base = u.String()
+		if host == "" {
+			host = u.Host
+			if (scheme == "https" && u.Port() == "443") || (scheme == "http" && u.Port() == "80") {
+				host = u.Hostname()
+			}
+		}
+	}
 	if host == "" {
 		host = cfg.Server.ExtAddr
 	}
@@ -50,19 +71,18 @@ func setupDID(ctx context.Context, cfg *Config, mux *http.ServeMux, state *sqlit
 	didURI := did.WebDID(host, cfg.DID.Path)
 
 	// Build service endpoint URLs
-	scheme := "http"
-	if cfg.Server.UseTLS {
-		scheme = "https"
+	if base == "" {
+		base = scheme + "://" + host
 	}
 
 	var voucherRecipientURL string
 	if cfg.VoucherReceiver.Enabled {
-		voucherRecipientURL = scheme + "://" + host + cfg.VoucherReceiver.Endpoint
+		voucherRecipientURL = base + cfg.VoucherReceiver.Endpoint
 	}
 
 	var voucherHolderURL string
 	if cfg.PullService.Enabled {
-		voucherHolderURL = scheme + "://" + host + "/api/v1/pull/vouchers"
+		voucherHolderURL = base + "/api/v1/pull/vouchers"
 	}
 
 	// Create DID document
