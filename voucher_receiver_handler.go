@@ -114,7 +114,9 @@ func setupVoucherReceiver(
 	receiver := &transfer.HTTPPushReceiver{
 		Store:        pushStore,
 		Authenticate: authenticator,
-		OnReceive: func(ctx context.Context, data *transfer.VoucherData, storagePath string) {
+		OnReceive: func(reqCtx context.Context, data *transfer.VoucherData, storagePath string) {
+			// Runs in a goroutine after the response: do not inherit the request's cancellation.
+			ctx := context.WithoutCancel(reqCtx)
 			// Audit logging
 			var guid protocol.GUID
 			if data.Voucher != nil {
