@@ -276,3 +276,75 @@ func TestReceiverStore_Forward(t *testing.T) {
 	_, err = s.Save(ctx, testSignedVoucher(t, mfg, &owner.PublicKey))
 	wantStatus(t, err, http.StatusServiceUnavailable)
 }
+
+func TestTrustedKeyStore_DIDWebAndPullURL(t *testing.T) {
+	ctx := context.Background()
+	mfg, other := newTestKey(t), newTestKey(t)
+	mux := http.NewServeMux()
+	ts := httptest.NewTLSServer(mux)
+	defer ts.Close()
+	uri := did.WebDID(strings.TrimPrefix(ts.URL, "https://"), "")
+	doc, err := did.NewDocument(uri, &mfg.PublicKey, "", ts.URL+"/partner/vouchers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := did.NewHandler(doc)
+	h.RegisterHandlers(mux, "")
+
+	s := NewTrustedKeyStore(testDB(t))
+	// Default resolver verifies TLS: the test server's certificate is not trusted.
+	if _, err := s.AddInput(ctx, TrustedKeyInput{Name: "Acme", DID: uri}); err == nil {
+		t.Fatal("did:web over untrusted TLS should fail with the default resolver")
+	}
+	s.Resolver = trustedKeyResolver(&Config{DID: DIDConfig{ResolverInsecureTLS: true}})
+	k, err := s.AddInput(ctx, TrustedKeyInput{Name: "Acme", DID: uri})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Fingerprint != fp(t, &mfg.PublicKey) || k.DID != uri || k.PullURL != ts.URL+"/partner/vouchers" {
+		t.Fatalf("stored %+v", k)
+	}
+	// DID plus the same key (PEM) is fine; a different key is refused.
+	if _, err := s.AddInput(ctx, TrustedKeyInput{Name: "Acme", DID: uri, PublicKey: pemOf(t, &mfg.PublicKey)}); err != nil {
+		t.Fatalf("matching PEM: %v", err)
+	}
+	if _, err := s.AddInput(ctx, TrustedKeyInput{Name: "Acme", DID: uri, PublicKey: pemOf(t, &other.PublicKey)}); err == nil {
+		t.Fatal("mismatching PEM should fail")
+	}
+	// did:key in the public_key field counts as a DID; explicit pull URL kept; bad URL refused.
+	otherDID, _ := did.FormatDIDKey(&other.PublicKey)
+	k2, err := s.AddInput(ctx, TrustedKeyInput{Name: "Other", PublicKey: otherDID, PullURL: "https://other.example/vouchers"})
+	if err != nil || k2.DID != otherDID || k2.PullURL != "https://other.example/vouchers" {
+		t.Fatalf("did:key entry: %+v %v", k2, err)
+	}
+	if _, err := s.AddInput(ctx, TrustedKeyInput{Name: "Bad", PublicKey: otherDID, PullURL: "ftp://x"}); err == nil {
+		t.Fatal("bad pull URL should fail")
+	}
+	if _, err := s.AddInput(ctx, TrustedKeyInput{Name: "Empty"}); err == nil {
+		t.Fatal("no DID or key should fail")
+	}
+	list, _ := s.List(ctx)
+	if len(list) != 2 || list[0].PullURL == "" {
+		t.Fatalf("list %+v", list)
+	}
+}
+
+func TestInitTrustedKeysTable_AddsColumns(t *testing.T) {
+	state, err := sqlite.Open(filepath.Join(t.TempDir(), "old.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	if _, err := state.DB().Exec(`CREATE TABLE voucher_trusted_keys (fingerprint TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, created_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // idempotent
+		if err := InitTrustedKeysTable(state.DB()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k := newTestKey(t)
+	if _, err := NewTrustedKeyStore(state.DB()).AddInput(context.Background(), TrustedKeyInput{Name: "x", PublicKey: pemOf(t, &k.PublicKey), PullURL: "https://h/v"}); err != nil {
+		t.Fatal(err)
+	}
+}

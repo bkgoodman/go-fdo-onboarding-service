@@ -624,9 +624,11 @@ whatever encoding the voucher uses (X509, X5Chain, COSE). The list is read on
 every request; changes apply without a restart.
 
 ```bash
-# Add (PEM public key or certificate file, or a did:key URI)
+# Add (PEM public key or certificate file, a did:key, or a did:web: resolved; its
+# FDOVoucherHolder service is stored as the manufacturer's pull URL)
 ./fdo-onboarding-service -add-trusted-key "Acme=acme-mfg-pub.pem"
 ./fdo-onboarding-service -add-trusted-key "Acme=did:key:z82Lk..."
+./fdo-onboarding-service -add-trusted-key "Acme=did:web:mfg.acme.example"
 
 # List / delete (by fingerprint)
 ./fdo-onboarding-service -list-trusted-keys
@@ -670,8 +672,9 @@ admin_api:
   `did_key`, `did_web`, `did_web_document_url`, `owner_key_pem`, `owner_key_fingerprint` (FDO),
   `owner_key_spki_sha256` (SHA-256 of the DER SubjectPublicKeyInfo, as openssl), plus the
   receiver policy (`require_trusted_manufacturer`, `forwarding`, ...) and `trusted_key_count`
-- `GET /api/v1/admin/trusted-keys` — `{"keys": [{fingerprint, name, public_key, created_at}]}`
-- `POST /api/v1/admin/trusted-keys` — `{"name": "...", "public_key": "<PEM or did:key>"}` → 201
+- `GET /api/v1/admin/trusted-keys` — `{"keys": [{fingerprint, name, public_key, did, pull_url, created_at}]}`
+- `POST /api/v1/admin/trusted-keys` — `{"name", "did" (did:web or did:key), "public_key" (PEM or did:key),
+  "pull_url"}` → 201. A DID and a key must name the same key; a did:web's FDOVoucherHolder becomes `pull_url`
 - `DELETE /api/v1/admin/trusted-keys/{fingerprint}` → 204 (404 if unknown)
 
 ---
@@ -715,6 +718,7 @@ and service endpoints.
 ```yaml
 did:
   host: ""                         # Override the did:web host (default: from base_url, else server.ext_addr)
+  resolver_insecure_tls: false     # Resolve manufacturers' did:web without TLS certificate checks (lab only)
   base_url: ""                     # Public base URL clients use, e.g. "https://192.168.200.29" behind a TLS
                                    # proxy: did:web host (default port dropped) and the service URLs in the document
   path: ""                         # DID document path (default: /.well-known/did.json)

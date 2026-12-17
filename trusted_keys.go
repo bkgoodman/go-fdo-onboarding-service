@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -28,11 +29,24 @@ import (
 type TrustedKey struct {
 	Fingerprint string    `json:"fingerprint"` // hex SHA-256 FDO fingerprint
 	Name        string    `json:"name"`
-	PublicKey   string    `json:"public_key"` // PEM (PUBLIC KEY)
+	PublicKey   string    `json:"public_key"`         // PEM (PUBLIC KEY)
+	DID         string    `json:"did,omitempty"`      // did:web / did:key it was added from
+	PullURL     string    `json:"pull_url,omitempty"` // manufacturer's voucher pull service root (FDOVoucherHolder)
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// InitTrustedKeysTable creates the voucher_trusted_keys table.
+// TrustedKeyInput is a key to trust: a DID (did:web or did:key) and/or a
+// public key (PEM or did:key), plus an optional pull URL. With a DID and a
+// key, both must name the same key.
+type TrustedKeyInput struct {
+	Name      string `json:"name"`
+	DID       string `json:"did"`
+	PublicKey string `json:"public_key"`
+	PullURL   string `json:"pull_url"`
+}
+
+// InitTrustedKeysTable creates the voucher_trusted_keys table (and adds the
+// did / pull_url columns to tables created before they existed).
 func InitTrustedKeysTable(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS voucher_trusted_keys (
 		fingerprint TEXT PRIMARY KEY,
@@ -43,11 +57,21 @@ func InitTrustedKeysTable(db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("error creating voucher trusted keys table: %w", err)
 	}
+	for _, col := range []string{"did", "pull_url"} {
+		if _, err := db.Exec(`ALTER TABLE voucher_trusted_keys ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("error adding %s to voucher trusted keys table: %w", col, err)
+		}
+	}
 	return nil
 }
 
 // TrustedKeyStore manages trusted manufacturer keys in sqlite.
-type TrustedKeyStore struct{ db *sql.DB }
+type TrustedKeyStore struct {
+	db *sql.DB
+	// Resolver resolves did:web / did:key entries (nil: did.NewResolver, TLS verified).
+	Resolver *did.Resolver
+}
 
 // NewTrustedKeyStore returns a store on db (table created by InitTrustedKeysTable).
 func NewTrustedKeyStore(db *sql.DB) *TrustedKeyStore { return &TrustedKeyStore{db: db} }
@@ -64,9 +88,55 @@ func ParsePublicKeyInput(input string) (crypto.PublicKey, error) {
 
 // Add stores a key (PEM or did:key) under name and returns the stored entry.
 func (s *TrustedKeyStore) Add(ctx context.Context, name, keyInput string) (*TrustedKey, error) {
-	pub, err := ParsePublicKeyInput(keyInput)
-	if err != nil {
-		return nil, fmt.Errorf("invalid public key: %w", err)
+	return s.AddInput(ctx, TrustedKeyInput{Name: name, PublicKey: keyInput})
+}
+
+// AddInput stores a trusted key given as a DID and/or a public key. A did:web
+// is resolved; its FDOVoucherHolder service becomes the pull URL unless one is given.
+func (s *TrustedKeyStore) AddInput(ctx context.Context, in TrustedKeyInput) (*TrustedKey, error) {
+	name, didURI, keyIn, pullURL := strings.TrimSpace(in.Name), strings.TrimSpace(in.DID), strings.TrimSpace(in.PublicKey), strings.TrimSpace(in.PullURL)
+	if name == "" {
+		return nil, fmt.Errorf("name is required")
+	}
+	if strings.HasPrefix(keyIn, "did:") && didURI == "" {
+		didURI, keyIn = keyIn, ""
+	}
+	if didURI == "" && keyIn == "" {
+		return nil, fmt.Errorf("a DID or a public key is required")
+	}
+	var pub crypto.PublicKey
+	if didURI != "" {
+		r := s.Resolver
+		if r == nil {
+			r = did.NewResolver()
+		}
+		res, err := r.Resolve(ctx, didURI)
+		if err != nil {
+			return nil, fmt.Errorf("resolving %s: %w", didURI, err)
+		}
+		pub = res.PublicKey
+		if pullURL == "" && res.Document != nil {
+			for _, svc := range res.Document.Service {
+				if svc.Type == did.FDOVoucherHolderServiceType {
+					pullURL = svc.ServiceEndpoint
+				}
+			}
+		}
+	}
+	if keyIn != "" {
+		k, err := ParsePublicKeyInput(keyIn)
+		if err != nil {
+			return nil, fmt.Errorf("invalid public key: %w", err)
+		}
+		if pub != nil && !publicKeysEqual(pub, k) {
+			return nil, fmt.Errorf("the public key does not match the key of %s", didURI)
+		}
+		pub = k
+	}
+	if pullURL != "" {
+		if u, err := url.Parse(pullURL); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return nil, fmt.Errorf("invalid pull URL %q", pullURL)
+		}
 	}
 	fp, err := did.FingerprintFDO(pub)
 	if err != nil {
@@ -76,22 +146,24 @@ func (s *TrustedKeyStore) Add(ctx context.Context, name, keyInput string) (*Trus
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(name) == "" {
-		return nil, fmt.Errorf("name is required")
-	}
-	k := &TrustedKey{Fingerprint: hex.EncodeToString(fp), Name: strings.TrimSpace(name), PublicKey: string(pemBytes), CreatedAt: time.Now().UTC()}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO voucher_trusted_keys (fingerprint, name, public_key, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(fingerprint) DO UPDATE SET name = excluded.name`,
-		k.Fingerprint, k.Name, k.PublicKey, k.CreatedAt.Unix())
+	k := &TrustedKey{Fingerprint: hex.EncodeToString(fp), Name: name, PublicKey: string(pemBytes), DID: didURI, PullURL: pullURL, CreatedAt: time.Now().UTC()}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO voucher_trusted_keys (fingerprint, name, public_key, did, pull_url, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(fingerprint) DO UPDATE SET name = excluded.name, did = excluded.did, pull_url = excluded.pull_url`,
+		k.Fingerprint, k.Name, k.PublicKey, k.DID, k.PullURL, k.CreatedAt.Unix())
 	if err != nil {
 		return nil, fmt.Errorf("error storing trusted key: %w", err)
 	}
 	return k, nil
 }
 
+func publicKeysEqual(a, b crypto.PublicKey) bool {
+	ea, ok := a.(interface{ Equal(crypto.PublicKey) bool })
+	return ok && ea.Equal(b)
+}
+
 // List returns all trusted keys, oldest first.
 func (s *TrustedKeyStore) List(ctx context.Context) ([]TrustedKey, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT fingerprint, name, public_key, created_at FROM voucher_trusted_keys ORDER BY created_at, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT fingerprint, name, public_key, did, pull_url, created_at FROM voucher_trusted_keys ORDER BY created_at, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +172,7 @@ func (s *TrustedKeyStore) List(ctx context.Context) ([]TrustedKey, error) {
 	for rows.Next() {
 		var k TrustedKey
 		var created int64
-		if err := rows.Scan(&k.Fingerprint, &k.Name, &k.PublicKey, &created); err != nil {
+		if err := rows.Scan(&k.Fingerprint, &k.Name, &k.PublicKey, &k.DID, &k.PullURL, &created); err != nil {
 			return nil, err
 		}
 		k.CreatedAt = time.Unix(created, 0).UTC()
@@ -123,8 +195,8 @@ func (s *TrustedKeyStore) Delete(ctx context.Context, fingerprint string) (bool,
 func (s *TrustedKeyStore) Lookup(ctx context.Context, fingerprint string) (*TrustedKey, error) {
 	var k TrustedKey
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, name, public_key, created_at FROM voucher_trusted_keys WHERE fingerprint = ?`, fingerprint).
-		Scan(&k.Fingerprint, &k.Name, &k.PublicKey, &created)
+	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, name, public_key, did, pull_url, created_at FROM voucher_trusted_keys WHERE fingerprint = ?`, fingerprint).
+		Scan(&k.Fingerprint, &k.Name, &k.PublicKey, &k.DID, &k.PullURL, &created)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -160,16 +232,17 @@ func handleTrustedKeyManagement() error {
 	case *addTrustedKey != "":
 		name, src, ok := strings.Cut(*addTrustedKey, "=")
 		if !ok {
-			return fmt.Errorf("-add-trusted-key wants '<name>=<PEM file or did:key:...>'")
+			return fmt.Errorf("-add-trusted-key wants '<name>=<PEM file, did:key:... or did:web:...>'")
 		}
 		input := src
-		if !strings.HasPrefix(src, "did:key:") {
+		if !strings.HasPrefix(src, "did:") {
 			b, err := os.ReadFile(src) //nolint:gosec // operator-supplied key file
 			if err != nil {
 				return err
 			}
 			input = string(b)
 		}
+		store.Resolver = trustedKeyResolver(config)
 		k, err := store.Add(ctx, name, input)
 		if err != nil {
 			return err
@@ -197,4 +270,13 @@ func handleTrustedKeyManagement() error {
 		}
 	}
 	return nil
+}
+
+// trustedKeyResolver resolves manufacturer DIDs; did.resolver_insecure_tls skips
+// TLS certificate checks for did:web (lab setups without DNS-name TLS).
+func trustedKeyResolver(cfg *Config) *did.Resolver {
+	if cfg != nil && cfg.DID.ResolverInsecureTLS {
+		return &did.Resolver{} // nil HTTPClient: no certificate verification
+	}
+	return did.NewResolver()
 }

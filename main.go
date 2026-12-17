@@ -95,7 +95,7 @@ var (
 
 	// Trusted manufacturer/supplier keys for the voucher receiver
 	listTrustedKeys  = flag.Bool("list-trusted-keys", false, "List trusted manufacturer keys (voucher receiver) and exit")
-	addTrustedKey    = flag.String("add-trusted-key", "", "Add a trusted manufacturer key: '<name>=<PEM file or did:key:...>' and exit")
+	addTrustedKey    = flag.String("add-trusted-key", "", "Add a trusted manufacturer key: '<name>=<PEM file, did:key:... or did:web:...>' and exit")
 	deleteTrustedKey = flag.String("delete-trusted-key", "", "Delete a trusted manufacturer key by fingerprint and exit")
 )
 

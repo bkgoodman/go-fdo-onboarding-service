@@ -52,13 +52,14 @@ type VoucherExchangeInfo struct {
 //
 //	GET    /api/v1/admin/voucher-exchange            identity, URLs and receiver policy
 //	GET    /api/v1/admin/trusted-keys                list trusted manufacturer keys
-//	POST   /api/v1/admin/trusted-keys                {"name": "...", "public_key": "<PEM or did:key>"}
+//	POST   /api/v1/admin/trusted-keys                {"name", "did" (did:web/did:key), "public_key" (PEM/did:key), "pull_url"}
 //	DELETE /api/v1/admin/trusted-keys/{fingerprint}
 func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity) {
 	if cfg.AdminAPI.Token == "" {
 		return
 	}
 	store := NewTrustedKeyStore(state.DB())
+	store.Resolver = trustedKeyResolver(cfg)
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -122,15 +123,12 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 	}))
 
 	mux.HandleFunc("POST /api/v1/admin/trusted-keys", auth(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Name      string `json:"name"`
-			PublicKey string `json:"public_key"`
-		}
+		var req TrustedKeyInput
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		k, err := store.Add(r.Context(), req.Name, req.PublicKey)
+		k, err := store.AddInput(r.Context(), req)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

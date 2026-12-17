@@ -136,11 +136,14 @@ type Config struct {
 // (push receiver, pull holder) so that partners who exchange DIDs can
 // discover keys and endpoints without further configuration.
 type DIDConfig struct {
-	Host          string `yaml:"host"`           // Hostname for did:web URI; from base_url, else server.ext_addr, if empty
-	BaseURL       string `yaml:"base_url"`       // Public base URL clients use (e.g. https://192.168.200.29 behind a TLS proxy); sets the service URLs in the DID document
-	Path          string `yaml:"path"`           // Optional sub-path for did:web URI (e.g., "owner1")
-	ServeDocument bool   `yaml:"serve_document"` // Serve /.well-known/did.json
-	KeyType       string `yaml:"key_type"`       // Owner key type to use for DID (ec256, ec384, rsa2048, rsa3072)
+	Host    string `yaml:"host"` // Hostname for did:web URI; from base_url, else server.ext_addr, if empty
+	BaseURL string `yaml:"base_url"`
+	// ResolverInsecureTLS: resolve other parties' did:web (trusted manufacturers)
+	// without TLS certificate checks (lab setups without DNS-name TLS only).
+	ResolverInsecureTLS bool   `yaml:"resolver_insecure_tls"` // Public base URL clients use (e.g. https://192.168.200.29 behind a TLS proxy); sets the service URLs in the DID document
+	Path                string `yaml:"path"`                  // Optional sub-path for did:web URI (e.g., "owner1")
+	ServeDocument       bool   `yaml:"serve_document"`        // Serve /.well-known/did.json
+	KeyType             string `yaml:"key_type"`              // Owner key type to use for DID (ec256, ec384, rsa2048, rsa3072)
 }
 
 // PullServiceConfig controls the PullAuth server and Pull API that allow
