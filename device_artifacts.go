@@ -341,6 +341,46 @@ func (h providerLogHandler) HandleLog(_ context.Context, mimeType, name string, 
 	return nil
 }
 
+// providerStatusHandler forwards device status reports (fdo.payload payload-status) to the
+// provider: POST <url>/<guid>/status. Best effort: a failure is logged by the FSIM, the device
+// gets no reply either way.
+type providerStatusHandler struct {
+	cfg  DeviceConfigProviderConfig
+	guid protocol.GUID
+}
+
+func (h providerStatusHandler) HandleStatus(_ context.Context, s fsim.StatusReport) error {
+	m := map[string]any{"phase": s.Phase, "state": s.State, "eta": s.ETA, "message": s.Message, "ref": s.Ref, "received": s.Received}
+	if s.Total > 0 {
+		m["progress"] = map[string]any{"done": s.Done, "total": s.Total, "unit": s.Unit}
+	}
+	body, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	url := strings.TrimRight(h.cfg.URL, "/") + "/" + hex.EncodeToString(h.guid[:]) + "/status"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if h.cfg.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("status to provider: HTTP %d", resp.StatusCode)
+	}
+	log.Printf("Payload status forwarded: %s %s", s.Phase, s.State)
+	return nil
+}
+
 // prefetchHandler lets the provider warm the artifact cache for a device ahead of its
 // onboarding (e.g. when a BMO image is assigned). Auth: the provider's bearer token.
 // Response: {"pending": [names still downloading]}.

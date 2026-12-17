@@ -1698,6 +1698,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 			payloadOwner := &fsim.PayloadOwner{}
 			if config.DeviceConfigProvider.URL != "" {
 				payloadOwner.LogHandler = providerLogHandler{cfg: config.DeviceConfigProvider, guid: guid}
+				payloadOwner.StatusHandler = providerStatusHandler{cfg: config.DeviceConfigProvider, guid: guid}
 			}
 
 			// Payloads supplied by the device config provider (e.g. SSH authorized keys)
