@@ -82,6 +82,9 @@ func TestAdminAPI(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, info[k], want)
 		}
 	}
+	if spki, ok := info["owner_key_spki_sha256"].(string); !ok || len(spki) != 64 {
+		t.Errorf("owner_key_spki_sha256 = %v", info["owner_key_spki_sha256"])
+	}
 	pub, err := did.ParseDIDKey(info["did_key"].(string))
 	if err != nil || !owner.PublicKey.Equal(pub) {
 		t.Errorf("did_key does not decode to the owner key: %v", err)

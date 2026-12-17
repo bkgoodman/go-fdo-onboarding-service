@@ -4,7 +4,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -33,6 +35,7 @@ type VoucherExchangeInfo struct {
 	AuthProveURL        string `json:"auth_prove_url,omitempty"`
 	OwnerKeyPEM         string `json:"owner_key_pem,omitempty"`
 	OwnerKeyFingerprint string `json:"owner_key_fingerprint,omitempty"` // hex SHA-256 FDO fingerprint
+	OwnerKeySPKISHA256  string `json:"owner_key_spki_sha256,omitempty"` // hex SHA-256 of the DER SubjectPublicKeyInfo (openssl)
 	OwnerKeyType        string `json:"owner_key_type,omitempty"`
 	ReceiverEnabled     bool   `json:"receiver_enabled"`
 	AuthMethod          string `json:"auth_method,omitempty"`
@@ -94,6 +97,10 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 			}
 			if fp, err := did.FingerprintFDO(id.Signer.Public()); err == nil {
 				info.OwnerKeyFingerprint = hex.EncodeToString(fp)
+			}
+			if der, err := x509.MarshalPKIXPublicKey(id.Signer.Public()); err == nil {
+				sum := sha256.Sum256(der)
+				info.OwnerKeySPKISHA256 = hex.EncodeToString(sum[:])
 			}
 		}
 		if keys, err := store.List(r.Context()); err == nil {

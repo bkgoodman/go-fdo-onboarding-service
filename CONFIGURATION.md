@@ -667,7 +667,8 @@ admin_api:
 ```
 
 - `GET /api/v1/admin/voucher-exchange` — what manufacturers need: `push_url`, `auth_hello_url`,
-  `did_key`, `did_web`, `did_web_document_url`, `owner_key_pem`, `owner_key_fingerprint`, plus the
+  `did_key`, `did_web`, `did_web_document_url`, `owner_key_pem`, `owner_key_fingerprint` (FDO),
+  `owner_key_spki_sha256` (SHA-256 of the DER SubjectPublicKeyInfo, as openssl), plus the
   receiver policy (`require_trusted_manufacturer`, `forwarding`, ...) and `trusted_key_count`
 - `GET /api/v1/admin/trusted-keys` — `{"keys": [{fingerprint, name, public_key, created_at}]}`
 - `POST /api/v1/admin/trusted-keys` — `{"name": "...", "public_key": "<PEM or did:key>"}` → 201
