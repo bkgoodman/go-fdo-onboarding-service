@@ -109,6 +109,21 @@ func TestAdminAPI(t *testing.T) {
 	if keys, _ := list["keys"].([]any); len(keys) != 1 {
 		t.Fatalf("list: %v", list)
 	}
+	if keys := list["keys"].([]any); keys[0].(map[string]any)["spki_sha256"] == nil {
+		t.Error("spki_sha256 missing from list")
+	}
+	// Pull: no pull URL -> 400; with one -> 501 (not implemented yet); unknown -> 404.
+	if resp, _ := do("POST", "/api/v1/admin/trusted-keys/"+fp(t, &mfg.PublicKey)+"/pull", "admin-secret", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("pull without URL: want 400, got %d", resp.StatusCode)
+	}
+	withURL, _ := json.Marshal(map[string]string{"name": "Acme", "public_key": mfgDID, "pull_url": "https://acme.example/vouchers"})
+	do("POST", "/api/v1/admin/trusted-keys", "admin-secret", string(withURL))
+	if resp, _ := do("POST", "/api/v1/admin/trusted-keys/"+fp(t, &mfg.PublicKey)+"/pull", "admin-secret", ""); resp.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("pull: want 501, got %d", resp.StatusCode)
+	}
+	if resp, _ := do("POST", "/api/v1/admin/trusted-keys/00/pull", "admin-secret", ""); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("pull unknown: want 404, got %d", resp.StatusCode)
+	}
 	if resp, _ := do("DELETE", "/api/v1/admin/trusted-keys/"+fp(t, &mfg.PublicKey), "admin-secret", ""); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete: %d", resp.StatusCode)
 	}

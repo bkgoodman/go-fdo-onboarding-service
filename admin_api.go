@@ -54,6 +54,7 @@ type VoucherExchangeInfo struct {
 //	GET    /api/v1/admin/trusted-keys                list trusted manufacturer keys
 //	POST   /api/v1/admin/trusted-keys                {"name", "did" (did:web/did:key), "public_key" (PEM/did:key), "pull_url"}
 //	DELETE /api/v1/admin/trusted-keys/{fingerprint}
+//	POST   /api/v1/admin/trusted-keys/{fingerprint}/pull  (not implemented yet: 501)
 func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity) {
 	if cfg.AdminAPI.Token == "" {
 		return
@@ -135,6 +136,22 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 		}
 		slog.Info("admin: trusted key added", "fingerprint", k.Fingerprint, "name", k.Name)
 		writeJSON(w, http.StatusCreated, k)
+	}))
+
+	// Pull vouchers from the manufacturer's voucher service (FDOVoucherHolder). Not implemented yet.
+	mux.HandleFunc("POST /api/v1/admin/trusted-keys/{fingerprint}/pull", auth(func(w http.ResponseWriter, r *http.Request) {
+		k, err := store.Lookup(r.Context(), strings.ToLower(r.PathValue("fingerprint")))
+		switch {
+		case err != nil:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		case k == nil:
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such trusted key"})
+		case k.PullURL == "":
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no pull URL for " + k.Name})
+		default:
+			slog.Info("admin: pull requested (not implemented)", "manufacturer", k.Name, "pull_url", k.PullURL)
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "pulling vouchers from " + k.PullURL + " is not implemented yet"})
+		}
 	}))
 
 	mux.HandleFunc("DELETE /api/v1/admin/trusted-keys/{fingerprint}", auth(func(w http.ResponseWriter, r *http.Request) {

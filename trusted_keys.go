@@ -6,8 +6,10 @@ package main
 import (
 	"context"
 	"crypto"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"net/url"
 	"os"
@@ -29,10 +31,19 @@ import (
 type TrustedKey struct {
 	Fingerprint string    `json:"fingerprint"` // hex SHA-256 FDO fingerprint
 	Name        string    `json:"name"`
-	PublicKey   string    `json:"public_key"`         // PEM (PUBLIC KEY)
-	DID         string    `json:"did,omitempty"`      // did:web / did:key it was added from
-	PullURL     string    `json:"pull_url,omitempty"` // manufacturer's voucher pull service root (FDOVoucherHolder)
+	PublicKey   string    `json:"public_key"`            // PEM (PUBLIC KEY)
+	DID         string    `json:"did,omitempty"`         // did:web / did:key it was added from
+	PullURL     string    `json:"pull_url,omitempty"`    // manufacturer's voucher pull service root (FDOVoucherHolder)
+	SPKISHA256  string    `json:"spki_sha256,omitempty"` // hex SHA-256 of the DER SubjectPublicKeyInfo (openssl), derived
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// withSPKI fills SPKISHA256 from PublicKey.
+func (k *TrustedKey) withSPKI() {
+	if block, _ := pem.Decode([]byte(k.PublicKey)); block != nil {
+		sum := sha256.Sum256(block.Bytes)
+		k.SPKISHA256 = hex.EncodeToString(sum[:])
+	}
 }
 
 // TrustedKeyInput is a key to trust: a DID (did:web or did:key) and/or a
@@ -153,6 +164,7 @@ func (s *TrustedKeyStore) AddInput(ctx context.Context, in TrustedKeyInput) (*Tr
 	if err != nil {
 		return nil, fmt.Errorf("error storing trusted key: %w", err)
 	}
+	k.withSPKI()
 	return k, nil
 }
 
@@ -176,6 +188,7 @@ func (s *TrustedKeyStore) List(ctx context.Context) ([]TrustedKey, error) {
 			return nil, err
 		}
 		k.CreatedAt = time.Unix(created, 0).UTC()
+		k.withSPKI()
 		out = append(out, k)
 	}
 	return out, rows.Err()
@@ -204,6 +217,7 @@ func (s *TrustedKeyStore) Lookup(ctx context.Context, fingerprint string) (*Trus
 		return nil, err
 	}
 	k.CreatedAt = time.Unix(created, 0).UTC()
+	k.withSPKI()
 	return &k, nil
 }
 

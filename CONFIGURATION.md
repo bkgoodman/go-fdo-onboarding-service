@@ -672,10 +672,12 @@ admin_api:
   `did_key`, `did_web`, `did_web_document_url`, `owner_key_pem`, `owner_key_fingerprint` (FDO),
   `owner_key_spki_sha256` (SHA-256 of the DER SubjectPublicKeyInfo, as openssl), plus the
   receiver policy (`require_trusted_manufacturer`, `forwarding`, ...) and `trusted_key_count`
-- `GET /api/v1/admin/trusted-keys` — `{"keys": [{fingerprint, name, public_key, did, pull_url, created_at}]}`
+- `GET /api/v1/admin/trusted-keys` — `{"keys": [{fingerprint, name, public_key, did, pull_url, spki_sha256, created_at}]}`
 - `POST /api/v1/admin/trusted-keys` — `{"name", "did" (did:web or did:key), "public_key" (PEM or did:key),
   "pull_url"}` → 201. A DID and a key must name the same key; a did:web's FDOVoucherHolder becomes `pull_url`
 - `DELETE /api/v1/admin/trusted-keys/{fingerprint}` → 204 (404 if unknown)
+- `POST /api/v1/admin/trusted-keys/{fingerprint}/pull` — pull vouchers from the manufacturer's `pull_url`:
+  not implemented yet (501; 400 without a pull URL)
 
 ---
 
