@@ -85,7 +85,9 @@ func (s *receiverStore) Save(ctx context.Context, data *transfer.VoucherData) (s
 	if s.cfg.Forward.FDO11Only && ov.Version != 101 {
 		return "", reject(http.StatusBadRequest, "voucher format version %d not accepted: the orchestrator voucher store takes FDO 1.1 (101) vouchers", ov.Version)
 	}
-	if err := s.forwarder(ctx, fdo.FormatVoucherCBORToPEM(data.Raw)); err != nil {
+	// No trailing newline: the Java FDO owner's PEM fix-up (VoucherUtils.formatPemStringWithLineBreaks)
+	// corrupts the base64 when the text ends with a newline after the footer.
+	if err := s.forwarder(ctx, bytes.TrimSpace(fdo.FormatVoucherCBORToPEM(data.Raw))); err != nil {
 		return "", err
 	}
 	return "forwarded:" + s.cfg.Forward.URL, nil

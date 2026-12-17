@@ -235,6 +235,9 @@ func TestReceiverStore_Forward(t *testing.T) {
 	if _, err := s.Save(ctx, data); err != nil {
 		t.Fatalf("forward: %v", err)
 	}
+	if !strings.HasSuffix(gotBody, "-----END OWNERSHIP VOUCHER-----") {
+		t.Fatalf("forwarded PEM must end with the footer (no newline) for the Java owner: %q", gotBody[len(gotBody)-40:])
+	}
 	if !strings.HasPrefix(gotBody, "-----BEGIN OWNERSHIP VOUCHER-----") || gotUser != "voucher-receiver" || gotType != "text/plain" {
 		t.Fatalf("forwarded body/headers wrong: user %q type %q body %.40q", gotUser, gotType, gotBody)
 	}
