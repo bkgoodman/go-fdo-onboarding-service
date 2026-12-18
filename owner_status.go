@@ -30,7 +30,8 @@ import (
 // Reports (phase, message), ref "owner:<what>" so a receiver can replace a report by a newer one
 // with the same ref (progress):
 //   - connected   firmware FDO client connected (session offers fdo.bmo)
-//   - waiting     the firmware session ended with nothing to install (device will ask again)
+//   - nothing-to-install  the firmware session ended without a boot image (no OS assigned, or
+//     the provider does not offer it again because it is already installed)
 //   - delivering  boot image / payload transfer, progress in bytes (only transfers >= 1 MiB;
 //     throttled to every 10% or 15 s); sent from the first data chunk, so a payload the
 //     device refuses (e.g. a report-only session) produces nothing
@@ -101,7 +102,8 @@ func (o *ownerStatus) sessionModulesDone() {
 		return
 	}
 	if slices.Contains(o.modules, "fdo.bmo") && !o.delivered {
-		o.report("waiting", "running", "Device connected from firmware, but nothing is assigned to install; it will ask again",
+		o.report("nothing-to-install", "running",
+			"Firmware session ended without a boot image (no OS assigned, or already installed): the device boots what it has, or asks again later",
 			"owner:session", 0, 0)
 	}
 }

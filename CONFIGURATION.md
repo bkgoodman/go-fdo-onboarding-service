@@ -545,7 +545,7 @@ report from the device:
 | `phase` | When | `ref` |
 | --- | --- | --- |
 | `connected` | A firmware FDO client connected (the session offers `fdo.bmo`) | `owner:session` |
-| `waiting` | That firmware session ended with nothing to install (the device asks again later) | `owner:session` |
+| `nothing-to-install` | That firmware session ended without a boot image (no OS assigned, or the provider no longer offers it because it is installed) | `owner:session` |
 | `delivering` | A boot image or payload of at least 1 MiB is being sent; `progress` in bytes, every 10% or 15 s, from the first data chunk (a payload the device refuses, e.g. in a report-only session, produces nothing) | `owner:bmo:<name>` / `owner:payload:<name>` |
 | `delivered` | The device's `image-result` / `payload-result` (`state: failed` if it failed) | same as `delivering` |
 

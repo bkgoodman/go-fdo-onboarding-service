@@ -154,8 +154,8 @@ func TestOwnerStatusFirmwareSession(t *testing.T) {
 	o.sessionStarted()
 	o.sessionModulesDone() // nothing assigned: no boot image delivered
 	rs := c.wait(t, o)
-	if phases(rs) != "connected,waiting" {
-		t.Fatalf("want connected,waiting, got %s", phases(rs))
+	if phases(rs) != "connected,nothing-to-install" {
+		t.Fatalf("want connected,nothing-to-install, got %s", phases(rs))
 	}
 }
 
