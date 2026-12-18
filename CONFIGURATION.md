@@ -499,6 +499,7 @@ device_config_provider:
   url: "http://inventory.example/fdo-config"   # GET <url>/<guid hex>; empty = disabled
   token: "shared-secret"                        # Authorization: Bearer <token>
   timeout: 10s
+  owner_status: false                           # also send this service's own status reports (below)
 ```
 
 Response (all fields optional; HTTP 404 = nothing for this device):
@@ -531,6 +532,26 @@ meta (`meta:URL`) delivery are accepted from the provider (no inline files).
 
 `payloads` are sent with `fdo.payload` (RequireAck). On provider errors the service logs a
 warning and falls back to the global configuration.
+
+Device status reports (`fdo.payload` `payload-status`) are POSTed to `<url>/<guid>/status`
+as JSON (`phase`, `state`, `message`, `ref`, `progress: {done, total, unit}`).
+
+### Owner status (signs of life)
+
+With `owner_status: true` the service also POSTs its **own** status reports to
+`<url>/<guid>/status`, marked `"source": "owner"`, for what it sees before (or without) any
+report from the device:
+
+| `phase` | When | `ref` |
+| --- | --- | --- |
+| `connected` | A firmware FDO client connected (the session offers `fdo.bmo`) | `owner:session` |
+| `waiting` | That firmware session ended with nothing to install (the device asks again later) | `owner:session` |
+| `delivering` | A boot image or payload of at least 1 MiB is being sent; `progress` in bytes, every 10% or 15 s, from the first data chunk (a payload the device refuses, e.g. in a report-only session, produces nothing) | `owner:bmo:<name>` / `owner:payload:<name>` |
+| `delivered` | The device's `image-result` / `payload-result` (`state: failed` if it failed) | same as `delivering` |
+
+A receiver can replace the newest report with a newer one of the same `ref` (progress) instead
+of keeping each. Reports are queued and sent in order by a background goroutine, so a slow
+provider never delays the TO2 session (a full queue drops reports).
 
 ## Event Webhook
 

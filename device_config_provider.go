@@ -25,6 +25,9 @@ type DeviceConfigProviderConfig struct {
 	Token    string        `yaml:"token"`     // sent as "Authorization: Bearer <token>" if set
 	Timeout  time.Duration `yaml:"timeout"`   // per request; default 10s
 	CacheDir string        `yaml:"cache_dir"` // artifact cache; default <database dir>/artifacts
+	// OwnerStatus: also send this service's own status reports (device connected, transfer
+	// progress, delivered) to <url>/<guid>/status with "source": "owner" (owner_status.go).
+	OwnerStatus bool `yaml:"owner_status"`
 }
 
 // InlinePayload is an fdo.payload item supplied by the config provider (not a file).

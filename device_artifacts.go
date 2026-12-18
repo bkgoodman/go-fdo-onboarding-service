@@ -354,20 +354,29 @@ func (h providerStatusHandler) HandleStatus(_ context.Context, s fsim.StatusRepo
 	if s.Total > 0 {
 		m["progress"] = map[string]any{"done": s.Done, "total": s.Total, "unit": s.Unit}
 	}
+	if err := postProviderStatus(h.cfg, h.guid, m); err != nil {
+		return err
+	}
+	log.Printf("Payload status forwarded: %s %s", s.Phase, s.State)
+	return nil
+}
+
+// postProviderStatus POSTs one status report (JSON) to <provider url>/<guid>/status.
+func postProviderStatus(cfg DeviceConfigProviderConfig, guid protocol.GUID, m map[string]any) error {
 	body, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	url := strings.TrimRight(h.cfg.URL, "/") + "/" + hex.EncodeToString(h.guid[:]) + "/status"
+	url := strings.TrimRight(cfg.URL, "/") + "/" + hex.EncodeToString(guid[:]) + "/status"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if h.cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	if cfg.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -377,7 +386,6 @@ func (h providerStatusHandler) HandleStatus(_ context.Context, s fsim.StatusRepo
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("status to provider: HTTP %d", resp.StatusCode)
 	}
-	log.Printf("Payload status forwarded: %s %s", s.Phase, s.State)
 	return nil
 }
 

@@ -1577,6 +1577,7 @@ type moduleStateMachineState struct {
 	GUID   protocol.GUID
 	Done   bool
 	Device map[string]any
+	Status *ownerStatus
 }
 
 func (s moduleStateMachines) Module(ctx context.Context) (string, serviceinfo.OwnerModule, error) {
@@ -1618,13 +1619,17 @@ func (s moduleStateMachines) NextModule(ctx context.Context) (bool, error) {
 				"os": devmod.Os, "arch": devmod.Arch, "version": devmod.Version, "device": devmod.Device,
 				"serial": string(devmod.Serial), "bin": devmod.Bin, "modules": modules,
 			},
+			Status: newOwnerStatus(config.DeviceConfigProvider, guid, modules),
 		}
 		s.states[token] = module
+		module.Status.sessionStarted()
 	}
 
 	var valid bool
 	module.Name, module.Impl, valid = module.Next()
+	module.Impl = module.Status.wrap(module.Name, module.Impl)
 	if !valid && !module.Done {
+		module.Status.sessionModulesDone()
 		// All owner service info modules finished. go-fdo emits TO2 events only on
 		// the client side, so the server signals TO2 completion to the event sink here.
 		module.Done = true
@@ -1644,6 +1649,7 @@ func (s moduleStateMachines) CleanupModules(ctx context.Context) {
 		return
 	}
 	module.Stop()
+	module.Status.close()
 	delete(s.states, token)
 }
 

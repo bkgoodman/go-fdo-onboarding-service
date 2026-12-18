@@ -132,6 +132,18 @@
 - [x] Admin API (`admin_api.token`; identity incl. did:key via go-fdo `did.FormatDIDKey`, trusted key CRUD) for gencompute-rp Administration -> FDO Voucher Exchange
 - [x] Submodule -> go-fdo 22f7f75 (transfer PEM change; includes d644cb8 payload-status)
 
+### 13. ✅ COMPLETED (2026-12-18): Owner-side status ("signs of life")
+
+`device_config_provider.owner_status`: the service reports what it sees itself to
+`<provider>/<guid>/status` (`source: owner`): firmware connected, nothing to install
+(waiting), boot image / payload transfer progress, delivered / rejected. `owner_status.go`
+(wraps the fdo.bmo / fdo.payload owner modules per session; ordered, non-blocking queue),
+tests `owner_status_test.go` (real PayloadOwner driven through accept / refuse / fail,
+small payloads silent, firmware session connected+waiting, disabled). Docs: CONFIGURATION.md
+"Owner status". Open: TO1-seen and TO2-failed reports (need library events on the server
+side); `voucher_receiver_e2e_test` is flaky (sqlite "database is locked" on trusted key
+lookup, HTTP 500 instead of 403).
+
 ## Medium Priority
 
 ### 3. Add Error Handling and Logging
