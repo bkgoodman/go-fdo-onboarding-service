@@ -54,6 +54,7 @@ type VoucherExchangeInfo struct {
 //	GET    /api/v1/admin/trusted-keys                list trusted manufacturer keys
 //	POST   /api/v1/admin/trusted-keys                {"name", "did" (did:web/did:key), "public_key" (PEM/did:key), "pull_url"}
 //	DELETE /api/v1/admin/trusted-keys/{fingerprint}
+//	GET    /api/v1/admin/resolve-did?did=...         name, key and endpoints of a DID (to pre-fill the add form)
 //	POST   /api/v1/admin/trusted-keys/{fingerprint}/pull  (not implemented yet: 501)
 func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity) {
 	if cfg.AdminAPI.Token == "" {
@@ -136,6 +137,25 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 		}
 		slog.Info("admin: trusted key added", "fingerprint", k.Fingerprint, "name", k.Name)
 		writeJSON(w, http.StatusCreated, k)
+	}))
+
+	mux.HandleFunc("GET /api/v1/admin/resolve-did", auth(func(w http.ResponseWriter, r *http.Request) {
+		d := strings.TrimSpace(r.URL.Query().Get("did"))
+		if !strings.HasPrefix(d, "did:") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a DID"})
+			return
+		}
+		res, err := store.resolver().Resolve(r.Context(), d)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		out := map[string]string{"did": d, "name": res.Name, "push_url": res.VoucherRecipientURL, "pull_url": holderURL(res.Document)}
+		if der, err := x509.MarshalPKIXPublicKey(res.PublicKey); err == nil {
+			sum := sha256.Sum256(der)
+			out["spki_sha256"] = hex.EncodeToString(sum[:])
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 
 	// Pull vouchers from the manufacturer's voucher service (FDOVoucherHolder). Not implemented yet.

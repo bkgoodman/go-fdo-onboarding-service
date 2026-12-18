@@ -695,7 +695,10 @@ admin_api:
   receiver policy (`require_trusted_manufacturer`, `forwarding`, ...) and `trusted_key_count`
 - `GET /api/v1/admin/trusted-keys` — `{"keys": [{fingerprint, name, public_key, did, pull_url, spki_sha256, created_at}]}`
 - `POST /api/v1/admin/trusted-keys` — `{"name", "did" (did:web or did:key), "public_key" (PEM or did:key),
-  "pull_url"}` → 201. A DID and a key must name the same key; a did:web's FDOVoucherHolder becomes `pull_url`
+  "pull_url"}` → 201. A DID and a key must name the same key; a did:web's FDOVoucherHolder becomes `pull_url`;
+  without `name` the DID document's name (`fido-device-onboarding.name`) is used (400 if it has none)
+- `GET /api/v1/admin/resolve-did?did=...` — `{did, name, spki_sha256, push_url, pull_url}` of a did:web or
+  did:key (`name` empty if the document has none), to pre-fill an add form
 - `DELETE /api/v1/admin/trusted-keys/{fingerprint}` → 204 (404 if unknown)
 - `POST /api/v1/admin/trusted-keys/{fingerprint}/pull` — pull vouchers from the manufacturer's `pull_url`:
   not implemented yet (501; 400 without a pull URL)
@@ -747,6 +750,7 @@ did:
   path: ""                         # DID document path (default: /.well-known/did.json)
   serve_document: true             # Enable DID document serving
   key_type: "ec384"                # Key type (ec256, ec384, ec521)
+  name: ""                         # Optional display name, e.g. "Acme Machines" (fido-device-onboarding.name)
 ```
 
 The DID document advertises:
@@ -754,6 +758,8 @@ The DID document advertises:
 - **FDOVoucherRecipient** endpoint — where to push vouchers
 - **FDOVoucherHolder** endpoint — where to pull vouchers
 - **Public key** — for FDOKeyAuth signature verification
+- **Name** (`did.name`, optional) — `"fido-device-onboarding": {"name": ...}`; services that enroll
+  this DID (e.g. as a trusted manufacturer) pre-fill the name from it
 
 ---
 

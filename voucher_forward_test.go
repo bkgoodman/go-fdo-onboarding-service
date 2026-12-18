@@ -329,6 +329,45 @@ func TestTrustedKeyStore_DIDWebAndPullURL(t *testing.T) {
 	}
 }
 
+func TestTrustedKeyStore_NameFromDIDDocument(t *testing.T) {
+	ctx := context.Background()
+	named, unnamed := newTestKey(t), newTestKey(t)
+	serve := func(key *ecdsa.PrivateKey, name string) string {
+		mux := http.NewServeMux()
+		ts := httptest.NewTLSServer(mux)
+		t.Cleanup(ts.Close)
+		uri := did.WebDID(strings.TrimPrefix(ts.URL, "https://"), "")
+		doc, err := did.NewDocument(uri, &key.PublicKey, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.SetName(name)
+		h, _ := did.NewHandler(doc)
+		h.RegisterHandlers(mux, "")
+		return uri
+	}
+	namedDID, unnamedDID := serve(named, "Acme Machines"), serve(unnamed, "")
+	s := NewTrustedKeyStore(testDB(t))
+	s.Resolver = trustedKeyResolver(&Config{DID: DIDConfig{ResolverInsecureTLS: true}})
+
+	// No name given: taken from the DID document.
+	k, err := s.AddInput(ctx, TrustedKeyInput{DID: namedDID})
+	if err != nil || k.Name != "Acme Machines" {
+		t.Fatalf("name from document: %+v %v", k, err)
+	}
+	// A given name overrides the document's.
+	if k, err = s.AddInput(ctx, TrustedKeyInput{Name: "Acme (EMEA)", DID: namedDID}); err != nil || k.Name != "Acme (EMEA)" {
+		t.Fatalf("override: %+v %v", k, err)
+	}
+	// Negative: document without a name and no name given.
+	if _, err := s.AddInput(ctx, TrustedKeyInput{DID: unnamedDID}); err == nil || !strings.Contains(err.Error(), "name is required") {
+		t.Fatalf("unnamed document without name: want 'name is required', got %v", err)
+	}
+	if k, err = s.AddInput(ctx, TrustedKeyInput{Name: "Other", DID: unnamedDID}); err != nil || k.Name != "Other" {
+		t.Fatalf("unnamed document with name: %+v %v", k, err)
+	}
+}
+
 func TestInitTrustedKeysTable_AddsColumns(t *testing.T) {
 	state, err := sqlite.Open(filepath.Join(t.TempDir(), "old.db"), "")
 	if err != nil {

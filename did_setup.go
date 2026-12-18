@@ -109,6 +109,7 @@ func buildDIDIdentity(ctx context.Context, cfg *Config, mux *http.ServeMux, stat
 	if err != nil {
 		return nil, fmt.Errorf("DID setup: failed to create DID document: %w", err)
 	}
+	doc.SetName(cfg.DID.Name)
 
 	// Serve the DID document
 	if cfg.DID.ServeDocument {

@@ -106,9 +106,6 @@ func (s *TrustedKeyStore) Add(ctx context.Context, name, keyInput string) (*Trus
 // is resolved; its FDOVoucherHolder service becomes the pull URL unless one is given.
 func (s *TrustedKeyStore) AddInput(ctx context.Context, in TrustedKeyInput) (*TrustedKey, error) {
 	name, didURI, keyIn, pullURL := strings.TrimSpace(in.Name), strings.TrimSpace(in.DID), strings.TrimSpace(in.PublicKey), strings.TrimSpace(in.PullURL)
-	if name == "" {
-		return nil, fmt.Errorf("name is required")
-	}
 	if strings.HasPrefix(keyIn, "did:") && didURI == "" {
 		didURI, keyIn = keyIn, ""
 	}
@@ -117,22 +114,20 @@ func (s *TrustedKeyStore) AddInput(ctx context.Context, in TrustedKeyInput) (*Tr
 	}
 	var pub crypto.PublicKey
 	if didURI != "" {
-		r := s.Resolver
-		if r == nil {
-			r = did.NewResolver()
-		}
-		res, err := r.Resolve(ctx, didURI)
+		res, err := s.resolver().Resolve(ctx, didURI)
 		if err != nil {
 			return nil, fmt.Errorf("resolving %s: %w", didURI, err)
 		}
 		pub = res.PublicKey
-		if pullURL == "" && res.Document != nil {
-			for _, svc := range res.Document.Service {
-				if svc.Type == did.FDOVoucherHolderServiceType {
-					pullURL = svc.ServiceEndpoint
-				}
-			}
+		if name == "" {
+			name = res.Name
 		}
+		if pullURL == "" {
+			pullURL = holderURL(res.Document)
+		}
+	}
+	if name == "" {
+		return nil, fmt.Errorf("name is required (the DID document has no name)")
 	}
 	if keyIn != "" {
 		k, err := ParsePublicKeyInput(keyIn)
@@ -166,6 +161,26 @@ func (s *TrustedKeyStore) AddInput(ctx context.Context, in TrustedKeyInput) (*Tr
 	}
 	k.withSPKI()
 	return k, nil
+}
+
+func (s *TrustedKeyStore) resolver() *did.Resolver {
+	if s.Resolver == nil {
+		return did.NewResolver()
+	}
+	return s.Resolver
+}
+
+// holderURL returns the document's FDOVoucherHolder (pull) endpoint, or "".
+func holderURL(doc *did.Document) string {
+	if doc == nil {
+		return ""
+	}
+	for _, svc := range doc.Service {
+		if svc.Type == did.FDOVoucherHolderServiceType {
+			return svc.ServiceEndpoint
+		}
+	}
+	return ""
 }
 
 func publicKeysEqual(a, b crypto.PublicKey) bool {

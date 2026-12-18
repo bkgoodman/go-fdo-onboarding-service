@@ -144,6 +144,7 @@ type DIDConfig struct {
 	Path                string `yaml:"path"`                  // Optional sub-path for did:web URI (e.g., "owner1")
 	ServeDocument       bool   `yaml:"serve_document"`        // Serve /.well-known/did.json
 	KeyType             string `yaml:"key_type"`              // Owner key type to use for DID (ec256, ec384, rsa2048, rsa3072)
+	Name                string `yaml:"name"`                  // Optional display name in the DID document (fido-device-onboarding.name)
 }
 
 // PullServiceConfig controls the PullAuth server and Pull API that allow

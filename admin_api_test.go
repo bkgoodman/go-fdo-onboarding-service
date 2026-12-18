@@ -32,7 +32,7 @@ func TestAdminAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &Config{}
-	cfg.DID = DIDConfig{BaseURL: "https://192.168.200.29", ServeDocument: true, KeyType: "ec384"}
+	cfg.DID = DIDConfig{BaseURL: "https://192.168.200.29", ServeDocument: true, KeyType: "ec384", Name: "Desert Edge Logistics"}
 	cfg.VoucherReceiver = VoucherReceiverConfig{Enabled: true, Endpoint: "/fdo/v1/vouchers", RequireTrustedManufacturer: true}
 	cfg.AdminAPI.Token = "admin-secret"
 	mux := http.NewServeMux()
@@ -93,8 +93,34 @@ func TestAdminAPI(t *testing.T) {
 		t.Error("owner_key_pem missing")
 	}
 
+	// did.name is published in our DID document.
+	if res, err := http.Get(ts.URL + "/.well-known/did.json"); err != nil { //nolint:noctx
+		t.Fatal(err)
+	} else {
+		var doc did.Document
+		_ = json.NewDecoder(res.Body).Decode(&doc)
+		_ = res.Body.Close()
+		if doc.Name() != "Desert Edge Logistics" {
+			t.Errorf("DID document name = %q", doc.Name())
+		}
+	}
+
 	// Trusted keys: add (did:key form), list, delete.
 	mfgDID, _ := did.FormatDIDKey(&mfg.PublicKey)
+	// resolve-did (pre-fill): did:key has no name; not a DID -> 400; no token -> 401.
+	if resp, r := do("GET", "/api/v1/admin/resolve-did?did="+mfgDID, "admin-secret", ""); resp.StatusCode != http.StatusOK || r["name"] != "" || len(r["spki_sha256"].(string)) != 64 {
+		t.Fatalf("resolve-did: %d %v", resp.StatusCode, r)
+	}
+	if resp, _ := do("GET", "/api/v1/admin/resolve-did?did=junk", "admin-secret", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("resolve-did junk: want 400, got %d", resp.StatusCode)
+	}
+	if resp, _ := do("GET", "/api/v1/admin/resolve-did?did="+mfgDID, "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("resolve-did without token: want 401, got %d", resp.StatusCode)
+	}
+	// did:key without a name: refused (nothing to take the name from).
+	if resp, _ := do("POST", "/api/v1/admin/trusted-keys", "admin-secret", `{"public_key":"`+mfgDID+`"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("did:key without name: want 400, got %d", resp.StatusCode)
+	}
 	body, _ := json.Marshal(map[string]string{"name": "Acme", "public_key": mfgDID})
 	if resp, k := do("POST", "/api/v1/admin/trusted-keys", "admin-secret", string(body)); resp.StatusCode != http.StatusCreated || k["fingerprint"] != fp(t, &mfg.PublicKey) {
 		t.Fatalf("add: %d %v", resp.StatusCode, k)
