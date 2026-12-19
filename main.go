@@ -1653,6 +1653,14 @@ func (s moduleStateMachines) CleanupModules(ctx context.Context) {
 	delete(s.states, token)
 }
 
+// payloadModuleWanted reports whether to run fdo.payload for a device that advertises it: when
+// there is something to send, or when a device config provider receives device logs and status
+// reports. The latter covers report-only sessions with nothing to install, e.g. Windows setup
+// reporting "install complete" from the installed system after the installer was withdrawn.
+func payloadModuleWanted(c *FSIMConfig, providerURL string) bool {
+	return c.PayloadFile != "" || len(c.PayloadFiles) > 0 || len(c.InlinePayloads) > 0 || providerURL != ""
+}
+
 func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *DeviceStorageManager, modules []string) iter.Seq2[string, serviceinfo.OwnerModule] { //nolint:gocyclo
 	return func(yield func(string, serviceinfo.OwnerModule) bool) {
 		// Load device-specific configuration
@@ -1721,7 +1729,7 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 			}
 		}
 
-		if slices.Contains(modules, "fdo.payload") && (fsimConfig.PayloadFile != "" || len(fsimConfig.PayloadFiles) > 0 || len(fsimConfig.InlinePayloads) > 0) {
+		if slices.Contains(modules, "fdo.payload") && payloadModuleWanted(fsimConfig, config.DeviceConfigProvider.URL) {
 			payloadOwner := &fsim.PayloadOwner{}
 			if config.DeviceConfigProvider.URL != "" {
 				payloadOwner.LogHandler = providerLogHandler{cfg: config.DeviceConfigProvider, guid: guid}
