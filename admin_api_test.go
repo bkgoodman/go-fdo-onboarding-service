@@ -157,6 +157,27 @@ func TestAdminAPI(t *testing.T) {
 		t.Fatalf("second delete: want 404, got %d", resp.StatusCode)
 	}
 
+	// Serial/model recorded at voucher receipt.
+	if err := InitVoucherReceiverAuditTable(state.DB()); err != nil {
+		t.Fatal(err)
+	}
+	guid := protocol.GUID{0xf9, 0x7a, 0x95, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	if _, err := state.DB().Exec(`INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, 'ACME-RK0001', 'Rocket Mini', '', '', '', ?, 0)`, guid[:], 1); err != nil {
+		t.Fatal(err)
+	}
+	if resp, v := do("GET", "/api/v1/admin/vouchers/"+guid.String(), "admin-secret", ""); resp.StatusCode != http.StatusOK || v["model"] != "Rocket Mini" || v["serial"] != "ACME-RK0001" {
+		t.Fatalf("voucher info: %d %v", resp.StatusCode, v)
+	}
+	if resp, _ := do("GET", "/api/v1/admin/vouchers/00000000000000000000000000000000", "admin-secret", ""); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown GUID: want 404, got %d", resp.StatusCode)
+	}
+	if resp, _ := do("GET", "/api/v1/admin/vouchers/xyz", "admin-secret", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad GUID: want 400, got %d", resp.StatusCode)
+	}
+	if resp, _ := do("GET", "/api/v1/admin/vouchers/"+guid.String(), "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("voucher info without token: want 401, got %d", resp.StatusCode)
+	}
+
 	// Disabled without a token.
 	mux2 := http.NewServeMux()
 	setupAdminAPI(&Config{}, mux2, state, id)

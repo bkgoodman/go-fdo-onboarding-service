@@ -697,6 +697,8 @@ admin_api:
 - `POST /api/v1/admin/trusted-keys` — `{"name", "did" (did:web or did:key), "public_key" (PEM or did:key),
   "pull_url"}` → 201. A DID and a key must name the same key; a did:web's FDOVoucherHolder becomes `pull_url`;
   without `name` the DID document's name (`fido-device-onboarding.name`) is used (400 if it has none)
+- `GET /api/v1/admin/vouchers/{guid}` — `{guid, serial, model}` recorded when the voucher was received
+  (push form fields / voucher_source); 404 if none
 - `GET /api/v1/admin/resolve-did?did=...` — `{did, name, spki_sha256, push_url, pull_url}` of a did:web or
   did:key (`name` empty if the document has none), to pre-fill an add form
 - `DELETE /api/v1/admin/trusted-keys/{fingerprint}` → 204 (404 if unknown)

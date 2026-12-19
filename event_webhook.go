@@ -178,11 +178,16 @@ func (w *EventWebhook) post(ctx context.Context, body WebhookEvent) error {
 }
 
 func (w *EventWebhook) lookupSerial(ctx context.Context, guid protocol.GUID) (serial, model string) {
-	if w.db == nil {
+	return voucherSerialModel(ctx, w.db, guid)
+}
+
+// voucherSerialModel returns the serial and model recorded when the voucher was received.
+func voucherSerialModel(ctx context.Context, db *sql.DB, guid protocol.GUID) (serial, model string) {
+	if db == nil {
 		return "", ""
 	}
 	var s, m sql.NullString
-	err := w.db.QueryRowContext(ctx,
+	err := db.QueryRowContext(ctx,
 		`SELECT serial, model FROM voucher_receiver_audit WHERE guid = ? ORDER BY received_at DESC LIMIT 1`, guid[:]).Scan(&s, &m)
 	if err != nil {
 		return "", ""

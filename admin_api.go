@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/fido-device-onboard/go-fdo/did"
+	"github.com/fido-device-onboard/go-fdo/protocol"
 	"github.com/fido-device-onboard/go-fdo/sqlite"
 )
 
@@ -55,6 +56,7 @@ type VoucherExchangeInfo struct {
 //	POST   /api/v1/admin/trusted-keys                {"name", "did" (did:web/did:key), "public_key" (PEM/did:key), "pull_url"}
 //	DELETE /api/v1/admin/trusted-keys/{fingerprint}
 //	GET    /api/v1/admin/resolve-did?did=...         name, key and endpoints of a DID (to pre-fill the add form)
+//	GET    /api/v1/admin/vouchers/{guid}             serial and model recorded when the voucher was received
 //	POST   /api/v1/admin/trusted-keys/{fingerprint}/pull  (not implemented yet: 501)
 func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity) {
 	if cfg.AdminAPI.Token == "" {
@@ -156,6 +158,22 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 			out["spki_sha256"] = hex.EncodeToString(sum[:])
 		}
 		writeJSON(w, http.StatusOK, out)
+	}))
+
+	mux.HandleFunc("GET /api/v1/admin/vouchers/{guid}", auth(func(w http.ResponseWriter, r *http.Request) {
+		b, err := hex.DecodeString(strings.ReplaceAll(r.PathValue("guid"), "-", ""))
+		if err != nil || len(b) != len(protocol.GUID{}) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid GUID"})
+			return
+		}
+		var guid protocol.GUID
+		copy(guid[:], b)
+		serial, model := voucherSerialModel(r.Context(), state.DB(), guid)
+		if serial == "" && model == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no voucher received for this GUID"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"guid": guid.String(), "serial": serial, "model": model})
 	}))
 
 	// Pull vouchers from the manufacturer's voucher service (FDOVoucherHolder). Not implemented yet.
