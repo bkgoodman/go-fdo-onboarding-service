@@ -165,6 +165,10 @@ func TestAdminAPI(t *testing.T) {
 	if _, err := state.DB().Exec(`INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, 'ACME-RK0001', 'Rocket Mini', '', '', '', ?, 0)`, guid[:], 1); err != nil {
 		t.Fatal(err)
 	}
+	// A later voucher_source row (OVEExtra device type) does not override the pushed model.
+	if _, err := state.DB().Exec(`INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, 'ACME-RK0001', 'Dell GB10', '', 'voucher_source', '', ?, 0)`, guid[:], 2000000); err != nil {
+		t.Fatal(err)
+	}
 	if resp, v := do("GET", "/api/v1/admin/vouchers/"+guid.String(), "admin-secret", ""); resp.StatusCode != http.StatusOK || v["model"] != "Rocket Mini" || v["serial"] != "ACME-RK0001" {
 		t.Fatalf("voucher info: %d %v", resp.StatusCode, v)
 	}
