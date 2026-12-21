@@ -602,7 +602,10 @@ voucher_receiver:
 
   # Voucher checks (each failure is 403 to the sender; a broken entry chain is 400)
   validate_ownership: true         # Last owner key must be one of this service's owner keys
-  require_trusted_manufacturer: false  # Voucher ManufacturerKey must be a trusted key (see below)
+  require_trusted_previous_owner: false  # Recommended: the key that signed the voucher over to us
+                                   # (our supplier) must be a trusted key (see below)
+  require_trusted_manufacturer: false  # Voucher ManufacturerKey must be a trusted key (not
+                                   # recommended: trust the supplier, not the factory)
   require_trusted_supplier: false  # FDOKeyAuth only for trusted keys (Hello answers 404 otherwise);
                                    # static bearer tokens are not affected
 
@@ -638,7 +641,18 @@ connection = 503. On the orchestrator the upstream is the Java FDO owner, so a
 pushed voucher goes through the normal import flow (ResourceConfig match, RP
 pre-accept callback, inventory, TO0).
 
-### Trusted Manufacturer Keys
+### Trusted Supplier (Manufacturer) Keys
+
+**Trust who the voucher came from, not who made the device.** With
+`require_trusted_previous_owner`, a voucher is accepted only if the key that
+signed it over to this service (the previous owner: the signer of the last
+entry, or the ManufacturerKey of a single-entry voucher) is in the trusted
+list. How the supplier built the device (its factories, factory keys that may
+be ephemeral per device, an HSM it replaced, a contract manufacturer) is the
+supplier's business: it signs a device over only when it trusts where the
+device came from. `require_trusted_manufacturer` instead checks the voucher's
+ManufacturerKey and breaks as soon as the supplier changes or rotates its
+factory keys; keep it off for owners that receive from suppliers.
 
 Keys are matched by their FDO fingerprint (SHA-256), so the same key matches
 whatever encoding the voucher uses (X509, X5Chain, COSE). The list is read on

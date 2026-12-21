@@ -69,6 +69,20 @@ func (s *receiverStore) Save(ctx context.Context, data *transfer.VoucherData) (s
 			return "", reject(http.StatusForbidden, "voucher is not signed over to this owner")
 		}
 	}
+	if s.cfg.RequireTrustedPreviousOwner {
+		prev := ov.Header.Val.ManufacturerKey
+		if n := len(ov.Entries); n >= 2 {
+			prev = ov.Entries[n-2].Payload.Val.PublicKey
+		}
+		k, err := s.trusted.LookupProtocolKey(ctx, prev)
+		if err != nil {
+			return "", fmt.Errorf("trusted key lookup: %w", err)
+		}
+		if k == nil {
+			return "", reject(http.StatusForbidden, "voucher was not signed over by a trusted supplier")
+		}
+		slog.Info("voucher receiver: signed over by a trusted supplier", "guid", data.GUID, "supplier", k.Name)
+	}
 	if s.cfg.RequireTrustedManufacturer {
 		k, err := s.trusted.LookupProtocolKey(ctx, ov.Header.Val.ManufacturerKey)
 		if err != nil {

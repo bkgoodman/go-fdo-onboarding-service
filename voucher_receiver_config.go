@@ -32,8 +32,17 @@ type VoucherReceiverConfig struct {
 	// of this service's owner keys.
 	ValidateOwnership bool `yaml:"validate_ownership"`
 
+	// RequireTrustedPreviousOwner rejects (403) vouchers that were not signed over
+	// to us by a trusted key: the previous owner (the key that signed the last
+	// entry: the owner before us, or the ManufacturerKey for a single-entry voucher)
+	// must be in the trusted key list. This is the recommended check: an owner
+	// trusts the supplier it gets the voucher from, not whoever made the device
+	// (a supplier may use many factories, ephemeral factory keys, or change them).
+	RequireTrustedPreviousOwner bool `yaml:"require_trusted_previous_owner"`
+
 	// RequireTrustedManufacturer rejects (403) vouchers whose ManufacturerKey is
-	// not in the trusted key list (voucher_trusted_keys).
+	// not in the trusted key list (voucher_trusted_keys). Not recommended for
+	// owners receiving from suppliers: use RequireTrustedPreviousOwner.
 	RequireTrustedManufacturer bool `yaml:"require_trusted_manufacturer"`
 
 	// RequireTrustedSupplier makes FDOKeyAuth accept only callers whose key is

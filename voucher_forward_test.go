@@ -387,3 +387,57 @@ func TestInitTrustedKeysTable_AddsColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// testChainVoucher builds a voucher made by mfg, extended through each key in hops (each hop
+// signed by the previous key).
+func testChainVoucher(t *testing.T, mfg *ecdsa.PrivateKey, hops ...*ecdsa.PrivateKey) *transfer.VoucherData {
+	t.Helper()
+	vd := testSignedVoucher(t, mfg, &hops[0].PublicKey)
+	ov := vd.Voucher
+	for i := 1; i < len(hops); i++ {
+		var err error
+		if ov, err = fdo.ExtendVoucher(ov, hops[i-1], &hops[i].PublicKey, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := cbor.Marshal(ov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &transfer.VoucherData{VoucherInfo: vd.VoucherInfo, Voucher: ov, Raw: raw}
+}
+
+// The owner trusts the supplier that signed the voucher over to it, not the factory key that
+// created it (ephemeral per device, unknown to the owner).
+func TestReceiverStore_TrustedPreviousOwner(t *testing.T) {
+	ctx := context.Background()
+	factory, acme, other, owner := newTestKey(t), newTestKey(t), newTestKey(t), newTestKey(t)
+	trusted := NewTrustedKeyStore(testDB(t))
+	if _, err := trusted.Add(ctx, "Acme Machines", pemOf(t, &acme.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	s := &receiverStore{
+		PullVoucherStore: NewPullVoucherStore(t.TempDir()),
+		cfg:              VoucherReceiverConfig{ValidateOwnership: true, RequireTrustedPreviousOwner: true},
+		ownerFPs:         map[string]bool{fp(t, &owner.PublicKey): true},
+		trusted:          trusted,
+	}
+	// Positive: untrusted (ephemeral) factory key -> Acme -> us.
+	if _, err := s.Save(ctx, testChainVoucher(t, factory, acme, owner)); err != nil {
+		t.Fatalf("factory -> trusted supplier -> owner: %v", err)
+	}
+	// Positive: single hop from a trusted supplier that made the device itself.
+	if _, err := s.Save(ctx, testChainVoucher(t, acme, owner)); err != nil {
+		t.Fatalf("trusted supplier -> owner: %v", err)
+	}
+	// Negative: Acme in the chain, but the voucher came to us from someone else.
+	_, err := s.Save(ctx, testChainVoucher(t, factory, acme, other, owner))
+	wantStatus(t, err, http.StatusForbidden)
+	// Negative: untrusted factory signs straight to us.
+	_, err = s.Save(ctx, testChainVoucher(t, factory, owner))
+	wantStatus(t, err, http.StatusForbidden)
+	// The manufacturer check would have refused the first, valid supply chain.
+	s.cfg = VoucherReceiverConfig{ValidateOwnership: true, RequireTrustedManufacturer: true}
+	_, err = s.Save(ctx, testChainVoucher(t, factory, acme, owner))
+	wantStatus(t, err, http.StatusForbidden)
+}

@@ -42,6 +42,7 @@ type VoucherExchangeInfo struct {
 	AuthMethod          string `json:"auth_method,omitempty"`
 	RequireAuth         bool   `json:"require_auth"`
 	ValidateOwnership   bool   `json:"validate_ownership"`
+	RequireTrustedPrev  bool   `json:"require_trusted_previous_owner"`
 	RequireTrustedMfg   bool   `json:"require_trusted_manufacturer"`
 	RequireTrustedSup   bool   `json:"require_trusted_supplier"`
 	Forwarding          bool   `json:"forwarding"`
@@ -77,15 +78,16 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 
 	mux.HandleFunc("GET /api/v1/admin/voucher-exchange", auth(func(w http.ResponseWriter, r *http.Request) {
 		info := VoucherExchangeInfo{
-			ReceiverEnabled:   cfg.VoucherReceiver.Enabled,
-			AuthMethod:        cfg.VoucherReceiver.AuthMethod,
-			RequireAuth:       cfg.VoucherReceiver.RequireAuth,
-			ValidateOwnership: cfg.VoucherReceiver.ValidateOwnership,
-			RequireTrustedMfg: cfg.VoucherReceiver.RequireTrustedManufacturer,
-			RequireTrustedSup: cfg.VoucherReceiver.RequireTrustedSupplier,
-			Forwarding:        cfg.VoucherReceiver.Forward.URL != "",
-			FDO11Only:         cfg.VoucherReceiver.Forward.FDO11Only,
-			OwnerKeyType:      cfg.DID.KeyType,
+			ReceiverEnabled:    cfg.VoucherReceiver.Enabled,
+			AuthMethod:         cfg.VoucherReceiver.AuthMethod,
+			RequireAuth:        cfg.VoucherReceiver.RequireAuth,
+			ValidateOwnership:  cfg.VoucherReceiver.ValidateOwnership,
+			RequireTrustedPrev: cfg.VoucherReceiver.RequireTrustedPreviousOwner,
+			RequireTrustedMfg:  cfg.VoucherReceiver.RequireTrustedManufacturer,
+			RequireTrustedSup:  cfg.VoucherReceiver.RequireTrustedSupplier,
+			Forwarding:         cfg.VoucherReceiver.Forward.URL != "",
+			FDO11Only:          cfg.VoucherReceiver.Forward.FDO11Only,
+			OwnerKeyType:       cfg.DID.KeyType,
 		}
 		if info.AuthMethod == "" {
 			info.AuthMethod = "both"

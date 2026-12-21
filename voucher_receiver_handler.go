@@ -141,6 +141,7 @@ func setupVoucherReceiver(
 		"auth_method", authMethod,
 		"validate_ownership", cfg.VoucherReceiver.ValidateOwnership,
 		"owner_keys", len(pushStore.ownerFPs),
+		"require_trusted_previous_owner", cfg.VoucherReceiver.RequireTrustedPreviousOwner,
 		"require_trusted_manufacturer", cfg.VoucherReceiver.RequireTrustedManufacturer,
 		"require_trusted_supplier", cfg.VoucherReceiver.RequireTrustedSupplier,
 		"forward", cfg.VoucherReceiver.Forward.URL,
