@@ -59,7 +59,7 @@ type VoucherExchangeInfo struct {
 //	POST   /api/v1/admin/trusted-keys                {"name", "did" (did:web/did:key), "public_key" (PEM/did:key), "pull_url"}
 //	DELETE /api/v1/admin/trusted-keys/{fingerprint}
 //	GET    /api/v1/admin/resolve-did?did=...         name, key and endpoints of a DID (to pre-fill the add form)
-//	GET    /api/v1/admin/vouchers/{guid}             serial and model recorded when the voucher was received
+//	GET    /api/v1/admin/vouchers/{guid}             serial, model, order and reference recorded when the voucher was received
 //	GET    /api/v1/admin/vouchers/{guid}/tpm         TPM data the manufacturer recorded in the voucher (EK, PCR baseline)
 //	GET    /api/v1/admin/vouchers/{guid}/inspect     the whole voucher decoded (header, certificates, owners, OVEExtraInfo, PEM)
 //	POST   /api/v1/admin/trusted-keys/{fingerprint}/pull  (not implemented yet: 501)
@@ -178,11 +178,12 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 		var guid protocol.GUID
 		copy(guid[:], b)
 		serial, model := voucherSerialModel(r.Context(), state.DB(), guid)
-		if serial == "" && model == "" {
+		order, reference := voucherSalesInfo(r.Context(), state.DB(), guid)
+		if serial == "" && model == "" && order == "" && reference == "" {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no voucher received for this GUID"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"guid": guid.String(), "serial": serial, "model": model})
+		writeJSON(w, http.StatusOK, map[string]string{"guid": guid.String(), "serial": serial, "model": model, "order": order, "reference": reference})
 	}))
 
 	mux.HandleFunc("GET /api/v1/admin/vouchers/{guid}/tpm", auth(func(w http.ResponseWriter, r *http.Request) {

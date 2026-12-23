@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fido-device-onboard/go-fdo/did"
 	"github.com/fido-device-onboard/go-fdo/protocol"
@@ -96,11 +97,21 @@ func TestVoucherReceiver_SupplierTrustAndPush(t *testing.T) {
 	}
 	// Voucher made by the trusted manufacturer, signed over to our owner key: stored.
 	good := testSignedVoucher(t, supplier, &owner.PublicKey)
+	good.OrderNumber, good.Reference = "o0007", "LAB-7"
 	if err := push(good); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(voucherDir, good.GUID+".fdoov")); err != nil {
 		t.Fatalf("voucher not stored: %v", err)
+	}
+	// The supplier's sales metadata is recorded (audit row written after the response).
+	var order, ref string
+	for i := 0; i < 50 && order == ""; i++ {
+		time.Sleep(20 * time.Millisecond)
+		order, ref = voucherSalesInfo(ctx, state.DB(), good.Voucher.Header.Val.GUID)
+	}
+	if order != "o0007" || ref != "LAB-7" {
+		t.Fatalf("order/reference: got %q/%q, want o0007/LAB-7", order, ref)
 	}
 	// Made by an untrusted manufacturer: 403 to the sender.
 	var pe *transfer.PushError

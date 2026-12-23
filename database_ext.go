@@ -6,6 +6,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // InitDeviceMetadataTable creates the device_metadata table for tracking device-specific information
@@ -90,6 +91,13 @@ func InitVoucherReceiverAuditTable(db *sql.DB) error {
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("error creating voucher receiver audit table: %w", err)
+		}
+	}
+	// Sales metadata the sender states with a push (order number, purchaser's reference); added
+	// to existing databases.
+	for _, col := range []string{"order_number", "reference"} {
+		if _, err := db.Exec(`ALTER TABLE voucher_receiver_audit ADD COLUMN ` + col + ` TEXT`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("error adding %s to the voucher receiver audit table: %w", col, err)
 		}
 	}
 

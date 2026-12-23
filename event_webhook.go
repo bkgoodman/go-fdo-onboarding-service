@@ -196,3 +196,18 @@ func voucherSerialModel(ctx context.Context, db *sql.DB, guid protocol.GUID) (se
 	}
 	return s.String, m.String
 }
+
+// voucherSalesInfo returns the order number and purchaser's reference the supplier stated with
+// its latest push of the voucher (empty if none).
+func voucherSalesInfo(ctx context.Context, db *sql.DB, guid protocol.GUID) (order, reference string) {
+	if db == nil {
+		return "", ""
+	}
+	var o, r sql.NullString
+	err := db.QueryRowContext(ctx,
+		`SELECT order_number, reference FROM voucher_receiver_audit WHERE guid = ? AND source_ip != 'voucher_source' ORDER BY received_at DESC LIMIT 1`, guid[:]).Scan(&o, &r)
+	if err != nil {
+		return "", ""
+	}
+	return o.String, r.String
+}

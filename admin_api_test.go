@@ -162,14 +162,14 @@ func TestAdminAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	guid := protocol.GUID{0xf9, 0x7a, 0x95, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
-	if _, err := state.DB().Exec(`INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, 'ACME-RK0001', 'Rocket Mini', '', '', '', ?, 0)`, guid[:], 1); err != nil {
+	if _, err := state.DB().Exec(`INSERT INTO voucher_receiver_audit (guid, serial, model, order_number, reference, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, 'ACME-RK0001', 'Rocket Mini', 'o0007', 'PO-4471', '', '', '', ?, 0)`, guid[:], 1); err != nil {
 		t.Fatal(err)
 	}
 	// A later voucher_source row (OVEExtra device type) does not override the pushed model.
 	if _, err := state.DB().Exec(`INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size) VALUES (?, 'ACME-RK0001', 'Dell GB10', '', 'voucher_source', '', ?, 0)`, guid[:], 2000000); err != nil {
 		t.Fatal(err)
 	}
-	if resp, v := do("GET", "/api/v1/admin/vouchers/"+guid.String(), "admin-secret", ""); resp.StatusCode != http.StatusOK || v["model"] != "Rocket Mini" || v["serial"] != "ACME-RK0001" {
+	if resp, v := do("GET", "/api/v1/admin/vouchers/"+guid.String(), "admin-secret", ""); resp.StatusCode != http.StatusOK || v["model"] != "Rocket Mini" || v["serial"] != "ACME-RK0001" || v["order"] != "o0007" || v["reference"] != "PO-4471" {
 		t.Fatalf("voucher info: %d %v", resp.StatusCode, v)
 	}
 	if resp, _ := do("GET", "/api/v1/admin/vouchers/00000000000000000000000000000000", "admin-secret", ""); resp.StatusCode != http.StatusNotFound {

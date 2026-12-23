@@ -122,7 +122,7 @@ func setupVoucherReceiver(
 			if data.Voucher != nil {
 				guid = data.Voucher.Header.Val.GUID
 			}
-			if err := tokenManager.LogReceivedVoucher(ctx, guid, data.SerialNumber, data.ModelNumber, "", "", "", 0); err != nil {
+			if err := tokenManager.LogReceivedVoucher(ctx, guid, data.SerialNumber, data.ModelNumber, data.OrderNumber, data.Reference, "", "", "", 0); err != nil {
 				slog.Error("voucher receiver: failed to log audit entry", "guid", data.GUID, "error", err)
 			}
 

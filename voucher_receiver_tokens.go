@@ -163,13 +163,14 @@ func (m *VoucherReceiverTokenManager) CleanupExpiredTokens(ctx context.Context) 
 }
 
 // LogReceivedVoucher logs a received voucher to the audit table
-func (m *VoucherReceiverTokenManager) LogReceivedVoucher(ctx context.Context, guid protocol.GUID, serial, model, manufacturer, sourceIP, tokenUsed string, fileSize int64) error {
+// (order and reference: the sender's sales metadata, may be empty).
+func (m *VoucherReceiverTokenManager) LogReceivedVoucher(ctx context.Context, guid protocol.GUID, serial, model, order, reference, manufacturer, sourceIP, tokenUsed string, fileSize int64) error {
 	now := time.Now().UnixMicro()
 
 	_, err := m.db.ExecContext(ctx, `
-		INSERT INTO voucher_receiver_audit (guid, serial, model, manufacturer, source_ip, token_used, received_at, file_size)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, guid[:], serial, model, manufacturer, sourceIP, tokenUsed, now, fileSize)
+		INSERT INTO voucher_receiver_audit (guid, serial, model, order_number, reference, manufacturer, source_ip, token_used, received_at, file_size)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, guid[:], serial, model, order, reference, manufacturer, sourceIP, tokenUsed, now, fileSize)
 
 	if err != nil {
 		return fmt.Errorf("failed to log received voucher: %w", err)
