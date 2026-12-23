@@ -516,6 +516,12 @@ func (m *DeviceStorageManager) mergeConfigs(global, group, device *FSIMConfig) *
 	// Booleans: device overrides group overrides global
 	merged.CommandDate = coalesceBool(device, group, global, func(c *FSIMConfig) bool { return c.CommandDate })
 	merged.SingleSidedWiFi = coalesceBool(device, group, global, func(c *FSIMConfig) bool { return c.SingleSidedWiFi })
+	for _, c := range []*FSIMConfig{device, group, global} {
+		if c != nil && c.TPMQuote != nil {
+			merged.TPMQuote = c.TPMQuote
+			break
+		}
+	}
 
 	// Sysconfig: merge by key with override precedence
 	merged.Sysconfig = m.mergeSysconfigByKey(global, group, device)

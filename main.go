@@ -43,6 +43,7 @@ import (
 	"github.com/fido-device-onboard/go-fdo/protocol"
 	"github.com/fido-device-onboard/go-fdo/serviceinfo"
 	"github.com/fido-device-onboard/go-fdo/sqlite"
+	"github.com/fido-device-onboard/go-fdo/tpm/tpmquote"
 )
 
 func init() {
@@ -1016,7 +1017,7 @@ func startServer(ctx context.Context, state *sqlite.DB, deviceStorage *DeviceSto
 			didSigner = didIdentity.Signer
 		}
 	}
-	setupAdminAPI(config, mux, state, didIdentity)
+	setupAdminAPI(config, mux, state, didIdentity, deviceStorage.Voucher)
 
 	// Add voucher receiver endpoint if enabled (FDOKeyAuth primary + Bearer fallback)
 	if config.VoucherReceiver.Enabled {
@@ -1669,6 +1670,26 @@ func ownerModules(ctx context.Context, guid protocol.GUID, deviceStorage *Device
 			// Fall back to global config if device config fails to load
 			log.Printf("Warning: Failed to load device config for %s, using global config: %v", hex.EncodeToString(guid[:]), err)
 			fsimConfig = deviceStorage.configToFSIM(&config.FSIM)
+		}
+
+		// fdo.tpm-quote first: in enforce mode a failed attestation ends TO2
+		// before any boot image, payload or credential is sent.
+		if fsimConfig.TPMQuote != nil {
+			report := func(m map[string]any) {
+				if config.DeviceConfigProvider.URL == "" {
+					return
+				}
+				go func() {
+					if err := postProviderStatus(config.DeviceConfigProvider, guid, m); err != nil {
+						log.Printf("[fdo.tpm-quote] attestation report not delivered: %v", err)
+					}
+				}()
+			}
+			if m := tpmQuoteOwnerModule(ctx, fsimConfig.TPMQuote, guid, modules, deviceStorage.Voucher, report); m != nil {
+				if !yield(tpmquote.ModuleName, m) {
+					return
+				}
+			}
 		}
 
 		if slices.Contains(modules, "fdo.download") {

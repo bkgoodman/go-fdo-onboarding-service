@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/fido-device-onboard/go-fdo"
 	"github.com/fido-device-onboard/go-fdo/did"
 	"github.com/fido-device-onboard/go-fdo/protocol"
 	"github.com/fido-device-onboard/go-fdo/sqlite"
@@ -58,8 +60,12 @@ type VoucherExchangeInfo struct {
 //	DELETE /api/v1/admin/trusted-keys/{fingerprint}
 //	GET    /api/v1/admin/resolve-did?did=...         name, key and endpoints of a DID (to pre-fill the add form)
 //	GET    /api/v1/admin/vouchers/{guid}             serial and model recorded when the voucher was received
+//	GET    /api/v1/admin/vouchers/{guid}/tpm         TPM data the manufacturer recorded in the voucher (EK, PCR baseline)
 //	POST   /api/v1/admin/trusted-keys/{fingerprint}/pull  (not implemented yet: 501)
-func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity) {
+//
+// vouchers finds a device's voucher (database, files, then voucher_source): pushed vouchers are
+// forwarded to the orchestrator's voucher store and fetched from there at TO2.
+func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIdentity, vouchers func(context.Context, protocol.GUID) (*fdo.Voucher, error)) {
 	if cfg.AdminAPI.Token == "" {
 		return
 	}
@@ -176,6 +182,22 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"guid": guid.String(), "serial": serial, "model": model})
+	}))
+
+	mux.HandleFunc("GET /api/v1/admin/vouchers/{guid}/tpm", auth(func(w http.ResponseWriter, r *http.Request) {
+		b, err := hex.DecodeString(strings.ReplaceAll(r.PathValue("guid"), "-", ""))
+		if err != nil || len(b) != len(protocol.GUID{}) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid GUID"})
+			return
+		}
+		var guid protocol.GUID
+		copy(guid[:], b)
+		ov, err := vouchers(r.Context(), guid)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no voucher for this GUID"})
+			return
+		}
+		writeJSON(w, http.StatusOK, voucherTPMInfo(ov))
 	}))
 
 	// Pull vouchers from the manufacturer's voucher service (FDOVoucherHolder). Not implemented yet.

@@ -50,6 +50,7 @@ type RemoteDeviceConfig struct {
 	BMOMetaSignerPEM string           `json:"bmo_meta_signer_pem"` // public key that signs meta payloads
 	BMOTlsCAPEM      string           `json:"bmo_tls_ca_pem"`      // CA for the image/meta HTTPS server
 	Artifacts        []RemoteArtifact `json:"artifacts"`
+	TPMQuote         *TPMQuoteConfig  `json:"tpm_quote"` // "Secure onboarding" (fdo.tpm-quote)
 	Payloads         []struct {
 		MIME string `json:"mime"`
 		Name string `json:"name"`
@@ -103,6 +104,9 @@ func applyRemoteDeviceConfig(cfg *FSIMConfig, rc *RemoteDeviceConfig) error {
 	cfg.Sysconfig = append(cfg.Sysconfig, rc.Sysconfig...)
 	cfg.Credentials = append(cfg.Credentials, rc.Credentials...)
 	cfg.PubkeyRequests = append(cfg.PubkeyRequests, rc.PubkeyRequests...)
+	if rc.TPMQuote != nil {
+		cfg.TPMQuote = rc.TPMQuote
+	}
 	if len(rc.BMOFiles) > 0 {
 		for _, spec := range rc.BMOFiles {
 			parsed, err := parseBMOSpec(spec)

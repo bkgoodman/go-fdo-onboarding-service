@@ -24,6 +24,8 @@ type FSIMConfig struct {
 	PubkeyRequests  []string `yaml:"pubkey_requests"`
 	CommandDate     bool     `yaml:"command_date"`
 	SingleSidedWiFi bool     `yaml:"single_sided_wifi"`
+	// TPMQuote turns on fdo.tpm-quote ("Secure onboarding", tpm_quote.go).
+	TPMQuote *TPMQuoteConfig `yaml:"tpm_quote"`
 
 	// InlinePayloads come from the device config provider (not settable in YAML).
 	InlinePayloads []InlinePayload `yaml:"-"`

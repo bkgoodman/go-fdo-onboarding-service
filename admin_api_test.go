@@ -40,7 +40,7 @@ func TestAdminAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupAdminAPI(cfg, mux, state, id)
+	setupAdminAPI(cfg, mux, state, id, state.Voucher)
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
@@ -184,7 +184,7 @@ func TestAdminAPI(t *testing.T) {
 
 	// Disabled without a token.
 	mux2 := http.NewServeMux()
-	setupAdminAPI(&Config{}, mux2, state, id)
+	setupAdminAPI(&Config{}, mux2, state, id, state.Voucher)
 	rec := httptest.NewRecorder()
 	mux2.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/admin/voucher-exchange", nil))
 	if rec.Code != http.StatusNotFound {

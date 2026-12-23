@@ -317,6 +317,42 @@ fsim:
 - **`wifi_config_file`** — Path to a WiFi configuration file to apply on the device
 - **`single_sided_wifi`** — If `true`, configure WiFi without waiting for device confirmation
 
+#### Secure Onboarding (TPM attestation, `fdo.tpm-quote`)
+
+```yaml
+fsim:
+  tpm_quote:
+    pcrs: [0, 2, 7]     # SHA-256 PCRs to quote and compare with the voucher baseline
+    mode: enforce       # enforce (default) or audit
+```
+
+When `tpm_quote` is set, `fdo.tpm-quote` runs before every other module.
+The device proves with a fresh TPM quote that it holds the voucher's Device
+Key in the TPM whose EK the manufacturer recorded in the voucher
+(`PT_TPM_EK_CERT`, OVEExtraInfo key 14). The selected PCRs are then compared
+with the manufacturer's baseline (`PT_TPM_QUOTE`, key 16), for example from
+go-fdo-quick-di `-tpm-record-pcrs`. The checks are in the go-fdo package
+`tpm/tpmquote`.
+
+- **`enforce`**: TO2 fails before any boot image, payload or credential is
+  sent if any of the following holds:
+  - the device does not support the module;
+  - the voucher has no EK or no baseline;
+  - a check fails;
+  - a selected PCR differs from the baseline or isn't recorded in it.
+
+  The device retries later.
+- **`audit`**: the result is reported and onboarding continues. Without a
+  baseline, the evidence is only verified, not compared.
+
+The result goes to the device config provider as a status report: phase
+`attestation`, source `owner`, ref `owner:attestation`. State is `failed`
+when an enforced check refuses the device. The report carries an
+`attestation` object with `passed`, `verified`, `mode`, `pcrs`, `values`,
+`mismatched`, `unrecorded` and `error`. The provider sets this per device as
+`"tpm_quote": {"pcrs": [...], "mode": "..."}`. The admin API's
+`GET /api/v1/admin/vouchers/{guid}/tpm` shows what the voucher records.
+
 #### Miscellaneous
 
 ```yaml

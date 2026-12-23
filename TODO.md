@@ -144,6 +144,19 @@ small payloads silent, firmware session connected+waiting, disabled). Docs: CONF
 side); `voucher_receiver_e2e_test` is flaky (sqlite "database is locked" on trusted key
 lookup, HTTP 500 instead of 403).
 
+### 14. Secure onboarding: fdo.tpm-quote (2026-12-23; deployed eo2 p2-509a0b9-tq4, verified with an Acme VM)
+
+- [x] `tpm_quote` device config (YAML `fsim.tpm_quote`, provider JSON `tpm_quote`): PCRs + enforce|audit (tpm_quote.go)
+- [x] Module runs first; enforce fails TO2 before BMO/payload/credentials; refusals decided up front (device lacks the module, no voucher EK / baseline, bad config)
+- [x] Result reported to the provider (phase `attestation`, ref `owner:attestation`)
+- [x] Admin API `GET /api/v1/admin/vouchers/{guid}/tpm` (EK present, baseline PCRs/values)
+- [x] Unit tests (decisions, report, provider JSON); go-fdo `tpm/tpmquote` has the simulator tests
+- [x] go-fdo submodule -> ad8bff6 (fdo20-merge3: tpm-quote-demo merged + `tpm/tpmquote`)
+- [x] Firmware session (offers fdo.bmo) is the gate; installer / in-OS sessions without fdo.tpm-quote are let through with a status line
+- [ ] go-fdo-endpoint: tpmquote.Device so installer and in-OS sessions attest too; then refuse sessions that cannot attest
+- [ ] Integration test (QEMU fdo-uefi + swtpm against this service with a provider config)
+- [ ] TPM vendor CA anchor (config) for vouchers without PT_TPM_EK_CERT
+
 ## Medium Priority
 
 ### 3. Add Error Handling and Logging
