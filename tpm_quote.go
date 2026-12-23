@@ -175,5 +175,15 @@ func voucherTPMInfo(ov *fdo.Voucher) map[string]any {
 			"event_log_bytes": len(bl.EventLog), "ak_public": bl.AKPublic != nil}
 	}
 	out["secure_onboarding_possible"] = ek != nil && bl != nil
+	// SCV (Secured Component Verification) data, not checked yet: PT_SCV_DICE_CHAIN (17) or
+	// PT_SCV_DICE_CONCISE (18) in the first entry.
+	scv := false
+	if ov != nil && len(ov.Entries) > 0 && ov.Entries[0].Payload.Val.Extra != nil {
+		x := ov.Entries[0].Payload.Val.Extra.Val
+		_, a := x[17]
+		_, b := x[18]
+		scv = a || b
+	}
+	out["scv"] = scv
 	return out
 }

@@ -61,6 +61,7 @@ type VoucherExchangeInfo struct {
 //	GET    /api/v1/admin/resolve-did?did=...         name, key and endpoints of a DID (to pre-fill the add form)
 //	GET    /api/v1/admin/vouchers/{guid}             serial and model recorded when the voucher was received
 //	GET    /api/v1/admin/vouchers/{guid}/tpm         TPM data the manufacturer recorded in the voucher (EK, PCR baseline)
+//	GET    /api/v1/admin/vouchers/{guid}/inspect     the whole voucher decoded (header, certificates, owners, OVEExtraInfo, PEM)
 //	POST   /api/v1/admin/trusted-keys/{fingerprint}/pull  (not implemented yet: 501)
 //
 // vouchers finds a device's voucher (database, files, then voucher_source): pushed vouchers are
@@ -198,6 +199,28 @@ func setupAdminAPI(cfg *Config, mux *http.ServeMux, state *sqlite.DB, id *DIDIde
 			return
 		}
 		writeJSON(w, http.StatusOK, voucherTPMInfo(ov))
+	}))
+
+	mux.HandleFunc("GET /api/v1/admin/vouchers/{guid}/inspect", auth(func(w http.ResponseWriter, r *http.Request) {
+		b, err := hex.DecodeString(strings.ReplaceAll(r.PathValue("guid"), "-", ""))
+		if err != nil || len(b) != len(protocol.GUID{}) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid GUID"})
+			return
+		}
+		var guid protocol.GUID
+		copy(guid[:], b)
+		ov, err := vouchers(r.Context(), guid)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no voucher for this GUID"})
+			return
+		}
+		names, ours := voucherKeyNames(r.Context(), store, state.OwnerKey)
+		out, err := inspectVoucher(ov, names, ours)
+		if err != nil {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 
 	// Pull vouchers from the manufacturer's voucher service (FDOVoucherHolder). Not implemented yet.
